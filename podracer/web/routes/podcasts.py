@@ -35,10 +35,18 @@ def _format_duration(seconds: int | None) -> str:
 @router.get("/podcasts")
 def podcast_list(request: Request, view: str = "grid", db: sqlite3.Connection = Depends(get_db)):
     podcasts = get_all_podcasts(db)
-    items = [{"podcast": p, "episode_count": get_episode_count(db, p.id)} for p in podcasts]
+
+    def items(subscribed: bool) -> list[dict]:
+        return [{"podcast": p, "episode_count": get_episode_count(db, p.id)}
+                for p in podcasts if p.subscribed == subscribed]
+
     return request.app.state.templates.TemplateResponse(request, "podcasts/list.html", {
         "request": request,
-        "podcasts": items,
+        "podcasts": podcasts,
+        # Two library sections: shows the worker follows, and ad-hoc shows
+        # (unsubscribed — only explicitly requested episodes get processed).
+        "subscribed": items(True),
+        "adhoc": items(False),
         "view": "table" if view == "table" else "grid",
     })
 

@@ -17,9 +17,18 @@
   </div>
 </div>
 
+{% if podcast and podcast.subscribed %}
+<p><span class="badge badge-sub">Subscribed</span> <a href="/podcasts/{{ podcast.id }}">Open in library</a></p>
+{% else %}
 <form method="post" action="/search/subscribe?feed_url={{ feed_url | urlencode }}" style="display:inline">
   <button type="submit">Subscribe</button>
 </form>
+<p class="browse-note">
+  Or summarize single episodes below without subscribing: the show is kept
+  under "Ad hoc" and nothing else from it is processed.
+  {% if podcast %}<a href="/podcasts/{{ podcast.id }}">Open in library</a>{% endif %}
+</p>
+{% endif %}
 
 <h2>Episodes</h2>
 {% if episodes %}
@@ -29,6 +38,7 @@
       <th>Published</th>
       <th>Duration</th>
       <th>Title</th>
+      <th></th>
     </tr>
   </thead>
   <tbody>
@@ -36,7 +46,21 @@
     <tr>
       <td class="mono">{{ (ep.published_at or "")[:10] }}</td>
       <td class="mono">{{ format_duration(ep.duration_seconds) }}</td>
-      <td>{{ ep.title }}</td>
+      {% set have = known.get(ep.guid) %}
+      <td>{% if have %}<a href="/episodes/{{ have.id }}">{{ ep.title }}</a>{% else %}{{ ep.title }}{% endif %}</td>
+      <td class="browse-action">
+        {% if have and have.status == "summarized" %}
+        <a class="badge badge-summarized" href="/episodes/{{ have.id }}">summarized</a>
+        {% elif have and active.get(have.id) %}
+        <a class="badge badge-running" href="/episodes/{{ have.id }}">{{ active[have.id] }}…</a>
+        {% else %}
+        <form method="post" action="/search/summarize" style="margin:0">
+          <input type="hidden" name="feed_url" value="{{ feed_url }}">
+          <input type="hidden" name="guid" value="{{ ep.guid }}">
+          <button type="submit" class="outline btn-small">Summarize</button>
+        </form>
+        {% endif %}
+      </td>
     </tr>
     {% endfor %}
   </tbody>

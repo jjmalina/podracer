@@ -93,6 +93,20 @@ def get_active_kind(conn: sqlite3.Connection, episode_id: int) -> str | None:
     return row["kind"] if row else None
 
 
+def get_active_kinds_for_podcast(conn: sqlite3.Connection, podcast_id: int) -> dict[int, str]:
+    """episode_id -> kind of its in-flight job, for one show's episodes (one query)."""
+    rows = conn.execute(
+        "SELECT j.episode_id AS episode_id, j.kind AS kind FROM jobs j "
+        "JOIN episodes e ON e.id = j.episode_id "
+        "WHERE e.podcast_id = ? AND j.status IN ('queued', 'running') "
+        "ORDER BY j.id DESC",
+        (podcast_id,),
+    ).fetchall()
+    # DESC + dict overwrite leaves the oldest active job per episode, matching
+    # get_active_kind's ORDER BY id LIMIT 1.
+    return {r["episode_id"]: r["kind"] for r in rows}
+
+
 # ---------- Watermark + sync timestamp ----------
 
 def init_worker_watermark(conn: sqlite3.Connection) -> str:

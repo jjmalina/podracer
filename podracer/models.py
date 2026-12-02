@@ -44,6 +44,7 @@ class FeedItem(BaseModel):
     podcast_id: int
     title: str
     podcast_title: str
+    podcast_subscribed: bool = True
     published_at: str | None = None
     created_at: str | None = None
     recency: str | None = None  # COALESCE(published_at, created_at) — the sort key

@@ -75,6 +75,13 @@ def get_podcast(conn: sqlite3.Connection, podcast_id: int) -> Podcast | None:
     return _attach_topics(conn, [_from_row(row)])[0]
 
 
+def get_podcast_by_feed_url(conn: sqlite3.Connection, feed_url: str) -> Podcast | None:
+    row = conn.execute("SELECT * FROM podcasts WHERE feed_url = ?", (feed_url,)).fetchone()
+    if not row:
+        return None
+    return _attach_topics(conn, [_from_row(row)])[0]
+
+
 def get_subscribed_podcasts(conn: sqlite3.Connection) -> list[Podcast]:
     rows = conn.execute("SELECT * FROM podcasts WHERE subscribed = 1").fetchall()
     return _attach_topics(conn, [_from_row(r) for r in rows])

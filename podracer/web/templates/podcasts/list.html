@@ -26,9 +26,10 @@
   </div>
 </div>
 
+{% macro pod_views(items) %}
 <div class="pod-views" data-view="{{ view }}">
   <div class="pod-grid">
-    {% for p in podcasts %}
+    {% for p in items %}
     <a class="pod-tile" href="/podcasts/{{ p.podcast.id }}">
       <img class="cover pod-tile-cover" src="/podcasts/{{ p.podcast.id }}/artwork"
            alt="" loading="lazy" width="300" height="300">
@@ -61,7 +62,7 @@
       </tr>
     </thead>
     <tbody>
-      {% for p in podcasts %}
+      {% for p in items %}
       <tr>
         <td class="cover-col"><a href="/podcasts/{{ p.podcast.id }}"><img class="cover cover-row" src="/podcasts/{{ p.podcast.id }}/artwork" alt="" width="40" height="40"></a></td>
         <td><a href="/podcasts/{{ p.podcast.id }}">{{ p.podcast.title }}</a></td>
@@ -74,15 +75,36 @@
     </tbody>
   </table>
 </div>
+{% endmacro %}
+
+{% if subscribed %}
+<section class="library-section">
+  <div class="library-section-head">
+    <h2>Subscribed</h2><span class="library-section-count">{{ subscribed | length }}</span>
+  </div>
+  <p class="library-section-note">New episodes are transcribed and summarized automatically.</p>
+  {{ pod_views(subscribed) }}
+</section>
+{% endif %}
+
+{% if adhoc %}
+<section class="library-section library-section-adhoc">
+  <div class="library-section-head">
+    <h2>Ad hoc</h2><span class="library-section-count">{{ adhoc | length }}</span>
+  </div>
+  <p class="library-section-note">Not subscribed: only episodes you ask for get summarized.</p>
+  {{ pod_views(adhoc) }}
+</section>
+{% endif %}
 
 <script>
   (function () {
-    var views = document.querySelector('.pod-views');
-    if (!views) return;
+    var views = document.querySelectorAll('.pod-views');
+    if (!views.length) return;
     var btns = document.querySelectorAll('.view-btn');
     function setView(v) {
       if (v !== 'grid' && v !== 'table') v = 'grid';
-      views.dataset.view = v;
+      views.forEach(function (el) { el.dataset.view = v; });
       try { localStorage.setItem('podracer-podcast-view', v); } catch (e) {}
       btns.forEach(function (b) { b.classList.toggle('active', b.dataset.view === v); });
     }

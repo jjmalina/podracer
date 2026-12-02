@@ -12,9 +12,11 @@ from podracer.db.connection import (
     set_config,
 )
 from podracer.db.episodes import (
+    FEED_SCOPES,
     count_episodes,
     count_recent_episodes,
     get_episode,
+    get_episode_by_guid,
     get_episode_count,
     get_episodes,
     get_recent_episodes,
@@ -33,6 +35,7 @@ from podracer.db.jobs import (
     enqueue_episode_pipeline,
     find_new_episodes,
     get_active_kind,
+    get_active_kinds_for_podcast,
     get_blocked_jobs,
     get_done_jobs,
     get_failed_jobs,
@@ -58,6 +61,7 @@ from podracer.db.podcasts import (
     get_all_podcasts,
     get_all_tags,
     get_podcast,
+    get_podcast_by_feed_url,
     get_podcasts,
     get_subscribed_podcasts,
     set_podcast_artwork_path,
@@ -87,9 +91,10 @@ __all__ = [
     "upsert_podcast", "subscribe", "unsubscribe", "get_podcast",
     "get_subscribed_podcasts", "get_all_podcasts", "update_podcast_synced",
     "set_podcast_artwork_path", "set_podcast_tags", "get_all_tags",
-    "get_podcasts", "count_podcasts",
+    "get_podcasts", "count_podcasts", "get_podcast_by_feed_url",
     # episodes
     "upsert_episode", "get_episode", "get_episodes", "get_episode_count",
+    "get_episode_by_guid", "FEED_SCOPES",
     "update_episode_download", "get_recent_episodes", "count_recent_episodes",
     "list_episodes", "count_episodes",
     # transcripts
@@ -102,7 +107,7 @@ __all__ = [
     "init_worker_watermark", "get_worker_watermark", "set_worker_watermark",
     "get_worker_last_sync", "set_worker_last_sync",
     "get_worker_heartbeat", "set_worker_heartbeat",
-    "enqueue_episode_pipeline", "find_new_episodes",
+    "enqueue_episode_pipeline", "find_new_episodes", "get_active_kinds_for_podcast",
     "claim_next_job", "mark_job_done", "mark_job_failed",
     "cascade_block_dependents", "reset_running_jobs",
     "get_job_counts", "get_running_jobs", "get_queued_jobs",

@@ -6,6 +6,7 @@ id tiebreak so pagination windows don't drop or repeat rows.
 """
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from podracer.config import Config
@@ -58,20 +59,42 @@ def test_null_published_falls_back_to_created_at(conn):
     assert [it.title for it in items] == ["Undated", "Dated"]
 
 
-def test_subscribed_only_filter(conn):
+def test_feed_scopes(conn):
+    """subscribed = every episode of a followed show; adhoc = only episodes of
+    unsubscribed shows that were explicitly processed (a job or past pending);
+    all = the union. An unsubscribed show's listed-but-untouched backlog never
+    appears."""
     sub = upsert_podcast(conn, "Sub", None, "https://e/sub.xml")
     subscribe(conn, sub)
     unsub = upsert_podcast(conn, "Unsub", None, "https://e/unsub.xml")
     upsert_episode(conn, sub, feed_ep("s1", title="FromSub"))
-    upsert_episode(conn, unsub, feed_ep("u1", title="FromUnsub"))
+    upsert_episode(conn, unsub, feed_ep("u1", title="Backlog"))
+    upsert_episode(conn, unsub, feed_ep("u2", title="Queued"))
+    upsert_episode(conn, unsub, feed_ep("u3", title="Done"))
+    conn.commit()
+    ids = {r["title"]: r["id"] for r in conn.execute("SELECT id, title FROM episodes")}
+    enqueue_episode_pipeline(conn, ids["Queued"])
+    conn.execute("UPDATE episodes SET status='summarized' WHERE id=?", (ids["Done"],))
+    conn.commit()
 
-    subbed = get_recent_episodes(conn, limit=10, subscribed_only=True)
-    assert [it.title for it in subbed] == ["FromSub"]
-    assert count_recent_episodes(conn, subscribed_only=True) == 1
+    def titles(scope):
+        return {it.title for it in get_recent_episodes(conn, limit=10, scope=scope)}
 
-    everything = get_recent_episodes(conn, limit=10, subscribed_only=False)
-    assert {it.title for it in everything} == {"FromSub", "FromUnsub"}
-    assert count_recent_episodes(conn, subscribed_only=False) == 2
+    assert titles("subscribed") == {"FromSub"}
+    assert titles("adhoc") == {"Queued", "Done"}
+    assert titles("all") == {"FromSub", "Queued", "Done"}
+    assert count_recent_episodes(conn, scope="subscribed") == 1
+    assert count_recent_episodes(conn, scope="adhoc") == 2
+    assert count_recent_episodes(conn, scope="all") == 3
+
+    by_title = {it.title: it for it in get_recent_episodes(conn, limit=10)}
+    assert by_title["FromSub"].podcast_subscribed is True
+    assert by_title["Done"].podcast_subscribed is False
+
+
+def test_feed_rejects_unknown_scope(conn):
+    with pytest.raises(ValueError):
+        get_recent_episodes(conn, limit=10, scope="bogus")
 
 
 def test_pagination_windows_are_disjoint_and_complete(conn):
@@ -162,7 +185,7 @@ def test_feed_route_defaults_to_summarized(tmp_path):
         assert "Hello Episode" in resp.text      # summarized → shown by default
         assert "My Show" in resp.text
         assert "Pending One" not in resp.text     # non-summarized hidden by default
-        assert "scope=all" not in resp.text       # no subscribed/all control in the UI
+        assert "feed-adhoc" not in resp.text      # subscribed show: no ad-hoc marker
 
 
 def test_feed_route_status_all_shows_other_statuses(tmp_path):

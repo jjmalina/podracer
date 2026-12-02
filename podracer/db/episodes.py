@@ -40,6 +40,15 @@ def get_episode(conn: sqlite3.Connection, episode_id: int) -> Episode | None:
     return _from_row(row) if row else None
 
 
+def get_episode_by_guid(
+    conn: sqlite3.Connection, podcast_id: int, guid: str,
+) -> Episode | None:
+    row = conn.execute(
+        "SELECT * FROM episodes WHERE podcast_id = ? AND guid = ?", (podcast_id, guid),
+    ).fetchone()
+    return _from_row(row) if row else None
+
+
 def get_episode_count(conn: sqlite3.Connection, podcast_id: int) -> int:
     row = conn.execute(
         "SELECT COUNT(*) as cnt FROM episodes WHERE podcast_id = ?", (podcast_id,),
@@ -58,14 +67,35 @@ def update_episode_download(
     conn.commit()
 
 
+# Which shows' episodes the home feed draws from:
+#   subscribed — every episode of a subscribed show
+#   adhoc      — episodes of *unsubscribed* shows that someone explicitly asked
+#                for (see REQUESTED_EPISODE): one-off summaries of a show you
+#                don't follow, or the leftovers of a show you unsubscribed from
+#   all        — the union of the two (the default)
+FEED_SCOPES = ("all", "subscribed", "adhoc")
+
+# Over an ``episodes e`` alias: the episode was explicitly put through the
+# pipeline — it has progressed past 'pending' or has (or had) a job. Backlog
+# rows that a sync merely listed match neither, so an unsubscribed show's
+# back catalogue never floods the feed.
+REQUESTED_EPISODE = (
+    "(e.status != 'pending' "
+    "OR EXISTS (SELECT 1 FROM jobs j WHERE j.episode_id = e.id))"
+)
+
 # Shared feed predicate, used by both the listing and the count query so their
-# filters can't drift. Param order: subscribed_only(int), status, status,
-# topic, topic. (? IS NULL) disables a filter; the topic clause matches shows
-# carrying that tag (t.name is COLLATE NOCASE so case doesn't matter).
-_FEED_WHERE = """
+# filters can't drift. Param order: scope, status, status, topic, topic.
+# (? IS NULL) disables a filter; the topic clause matches shows carrying that
+# tag (t.name is COLLATE NOCASE so case doesn't matter).
+_FEED_WHERE = f"""
     FROM episodes e
     JOIN podcasts p ON p.id = e.podcast_id
-    WHERE (? = 0 OR p.subscribed = 1)
+    WHERE (CASE ?
+             WHEN 'subscribed' THEN p.subscribed = 1
+             WHEN 'adhoc' THEN p.subscribed = 0 AND {REQUESTED_EPISODE}
+             ELSE p.subscribed = 1 OR {REQUESTED_EPISODE}
+           END)
       AND (? IS NULL OR e.status = ?)
       AND (? IS NULL OR EXISTS (
             SELECT 1 FROM podcast_tags pt JOIN tags t ON t.id = pt.tag_id
@@ -88,6 +118,7 @@ _RECENT_SELECT = f"""
         e.status AS status,
         e.duration_seconds AS duration_seconds,
         p.title AS podcast_title,
+        p.subscribed AS podcast_subscribed,
         {ACTIVE_KIND_SUBSELECT} AS active_kind
     {_FEED_WHERE}
     ORDER BY recency DESC, e.id DESC
@@ -104,16 +135,22 @@ def _none_if_all(value: str | None) -> str | None:
     return value if value and value != "all" else None
 
 
+def _check_scope(scope: str) -> str:
+    if scope not in FEED_SCOPES:
+        raise ValueError(f"unknown feed scope {scope!r}; expected one of {FEED_SCOPES}")
+    return scope
+
+
 def get_recent_episodes(
     conn: sqlite3.Connection,
     *,
     limit: int,
     offset: int = 0,
-    subscribed_only: bool = True,
+    scope: str = "all",
     status: str | None = None,
     topic: str | None = None,
 ) -> list[FeedItem]:
-    """Episodes across all (or only subscribed) shows, newest first.
+    """Feed episodes newest first; ``scope`` is one of FEED_SCOPES.
 
     status filters on episodes.status (e.g. 'summarized'); None/'all' = no filter.
     topic filters on the show's topic tags; None/'all' = no filter.
@@ -122,13 +159,13 @@ def get_recent_episodes(
     tf = _none_if_all(topic)
     rows = conn.execute(
         _RECENT_SELECT,
-        (int(subscribed_only), sf, sf, tf, tf, int(limit), int(offset)),
+        (_check_scope(scope), sf, sf, tf, tf, int(limit), int(offset)),
     ).fetchall()
     return [_feed_item_from_row(r) for r in rows]
 
 
 def count_recent_episodes(
-    conn: sqlite3.Connection, *, subscribed_only: bool = True,
+    conn: sqlite3.Connection, *, scope: str = "all",
     status: str | None = None, topic: str | None = None,
 ) -> int:
     """Total rows the feed would show — for page count. Mirrors the WHERE above."""
@@ -136,7 +173,7 @@ def count_recent_episodes(
     tf = _none_if_all(topic)
     row = conn.execute(
         f"SELECT COUNT(*) AS cnt {_FEED_WHERE}",
-        (int(subscribed_only), sf, sf, tf, tf),
+        (_check_scope(scope), sf, sf, tf, tf),
     ).fetchone()
     return row["cnt"]
 
