@@ -7,13 +7,13 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from podracer import logger
 from podracer.artwork import placeholder_initial, placeholder_svg
 from podracer.db import (
+    PodcastBusy,
     delete_podcast,
     get_all_podcasts,
     get_episode_count,
     get_episodes,
     get_job_states_for_podcast,
     get_podcast,
-    has_running_job,
     is_sync_paused,
     record_sync_failure,
     set_podcast_tags,
@@ -123,9 +123,10 @@ def podcast_remove(request: Request, podcast_id: int, db: sqlite3.Connection = D
         return RedirectResponse(url="/podcasts", status_code=303)
     if podcast.subscribed:
         return RedirectResponse(url=f"/podcasts/{podcast_id}?flash=unsubscribe-first", status_code=303)
-    if has_running_job(db, podcast_id):
+    try:
+        paths = delete_podcast(db, podcast_id)
+    except PodcastBusy:
         return RedirectResponse(url=f"/podcasts/{podcast_id}?flash=busy", status_code=303)
-    paths = delete_podcast(db, podcast_id)
     removed = delete_media_files(request.app.state.cfg.media_dir, paths)
     logger.info("podcast_removed", podcast=podcast.title, files_removed=removed)
     return RedirectResponse(url="/podcasts", status_code=303)

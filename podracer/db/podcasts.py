@@ -1,6 +1,7 @@
 import sqlite3
 from urllib.parse import urlsplit
 
+from podracer import logger
 from podracer.models import Podcast
 
 
@@ -40,7 +41,11 @@ def feed_url_key(feed_url: str) -> str:
     different URL (search result vs pasted link) is not added twice."""
     parts = urlsplit(feed_url.strip())
     host = (parts.hostname or "").lower().removeprefix("www.")
-    port = f":{parts.port}" if parts.port and parts.port not in (80, 443) else ""
+    try:
+        port_num = parts.port
+    except ValueError:  # malformed port: compare on the rest rather than fail every lookup
+        port_num = None
+    port = f":{port_num}" if port_num and port_num not in (80, 443) else ""
     path = parts.path.rstrip("/")
     query = f"?{parts.query}" if parts.query else ""
     return f"{host}{port}{path}{query}"
@@ -75,14 +80,20 @@ def upsert_podcast(
         )
         conn.commit()
         return existing
-    cur = conn.execute(
+    # ON CONFLICT still matters: two requests for the same new feed (a
+    # double-clicked Summarize) can both miss the scan above while the feed
+    # is being fetched; the second must update, not fail on UNIQUE(feed_url).
+    conn.execute(
         """INSERT INTO podcasts (title, author, feed_url, artwork_url, description)
-           VALUES (?, ?, ?, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(feed_url) DO UPDATE SET
+             title=excluded.title, author=excluded.author,
+             artwork_url=excluded.artwork_url, description=excluded.description""",
         (title, author, feed_url, artwork_url, description),
     )
     conn.commit()
-    assert cur.lastrowid is not None
-    return cur.lastrowid
+    row = conn.execute("SELECT id FROM podcasts WHERE feed_url = ?", (feed_url,)).fetchone()
+    return row["id"]
 
 
 def subscribe(conn: sqlite3.Connection, podcast_id: int) -> None:
@@ -207,38 +218,55 @@ def update_podcast_synced(conn: sqlite3.Connection, podcast_id: int) -> None:
     un-pauses a dead ad-hoc feed that came back)."""
     conn.execute(
         "UPDATE podcasts SET last_synced_at = datetime('now'), "
-        "sync_failing_since = NULL, last_sync_error = NULL WHERE id = ?",
+        "sync_failing_since = NULL, last_sync_failed_at = NULL, last_sync_error = NULL WHERE id = ?",
         (podcast_id,),
     )
     conn.commit()
 
 
-# An ad-hoc (unsubscribed) show whose feed has failed every sync for this long
-# is treated as dead: the worker stops fetching it (and stops logging/alerting
-# on it every interval) until a manual Sync succeeds. Subscribed shows are
-# never paused — a broken feed you follow should keep surfacing errors.
+# An ad-hoc (unsubscribed) show whose feed has failed every sync for
+# DEAD_FEED_PAUSE_DAYS is treated as dead: instead of every sync interval
+# (logging/alerting each time), the worker retries it once per
+# DEAD_FEED_RETRY_HOURS, so a feed that comes back — or every feed after an
+# outage on our side — recovers on its own within a day. A manual Sync always
+# tries immediately. Subscribed shows are never paused: a broken feed you
+# follow should keep surfacing errors.
 DEAD_FEED_PAUSE_DAYS = 3
+DEAD_FEED_RETRY_HOURS = 24
 
-# Over a ``podcasts p`` alias; one bound param: dead_feed_cutoff().
+# Over a ``podcasts p`` alias; bound params: dead_feed_params(). Paused =
+# dead long enough AND already tried within the retry window.
 SYNC_PAUSED_PREDICATE = (
     "(p.subscribed = 0 AND p.sync_failing_since IS NOT NULL "
-    "AND p.sync_failing_since <= datetime('now', ?))"
+    "AND p.sync_failing_since <= datetime('now', ?) "
+    "AND p.last_sync_failed_at > datetime('now', ?))"
 )
 
 
-def dead_feed_cutoff(days: int = DEAD_FEED_PAUSE_DAYS) -> str:
-    return f"-{int(days)} days"
+def dead_feed_params() -> tuple[str, str]:
+    return (f"-{DEAD_FEED_PAUSE_DAYS} days", f"-{DEAD_FEED_RETRY_HOURS} hours")
 
 
 def record_sync_failure(conn: sqlite3.Connection, podcast_id: int, error: str) -> None:
     """Note a failed sync. sync_failing_since keeps the *first* failure of the
-    current run, so the pause window measures how long the feed has been dead."""
-    conn.execute(
-        "UPDATE podcasts SET sync_failing_since = COALESCE(sync_failing_since, datetime('now')), "
-        "last_sync_error = ? WHERE id = ?",
-        (error[:500], podcast_id),
-    )
-    conn.commit()
+    current run, so the pause window measures how long the feed has been dead.
+
+    Best-effort and never raises: it's called from error handlers, and the
+    original failure may itself be the DB (locked/busy). Raising here would
+    abort the rest of the worker's sync pass, or 500 a web request."""
+    try:
+        conn.execute(
+            "UPDATE podcasts SET sync_failing_since = COALESCE(sync_failing_since, datetime('now')), "
+            "last_sync_failed_at = datetime('now'), last_sync_error = ? WHERE id = ?",
+            (error[:500], podcast_id),
+        )
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        logger.exception("record_sync_failure_failed", podcast_id=podcast_id)
 
 
 def get_podcasts_to_sync(conn: sqlite3.Connection) -> list[Podcast]:
@@ -246,7 +274,7 @@ def get_podcasts_to_sync(conn: sqlite3.Connection) -> list[Podcast]:
     ad-hoc shows whose feed is dead (SYNC_PAUSED_PREDICATE)."""
     rows = conn.execute(
         f"SELECT p.* FROM podcasts p WHERE NOT {SYNC_PAUSED_PREDICATE} ORDER BY p.id",
-        (dead_feed_cutoff(),),
+        dead_feed_params(),
     ).fetchall()
     return _attach_topics(conn, [_from_row(r) for r in rows])
 
@@ -254,28 +282,46 @@ def get_podcasts_to_sync(conn: sqlite3.Connection) -> list[Podcast]:
 def is_sync_paused(conn: sqlite3.Connection, podcast_id: int) -> bool:
     row = conn.execute(
         f"SELECT {SYNC_PAUSED_PREDICATE} AS paused FROM podcasts p WHERE p.id = ?",
-        (dead_feed_cutoff(), podcast_id),
+        (*dead_feed_params(), podcast_id),
     ).fetchone()
     return bool(row and row["paused"])
+
+
+class PodcastBusy(Exception):
+    """The show has a job mid-run; deleting it now would pull rows out from
+    under the worker."""
 
 
 def delete_podcast(conn: sqlite3.Connection, podcast_id: int) -> list[str]:
     """Delete a show and everything hanging off it — jobs, summaries,
     transcripts, episodes, topic links — in one transaction (the schema
     doesn't cascade these). Returns the media-relative paths of its files
-    (episode audio + cached cover) for the caller to remove from disk.
+    (episode audio + cached cover) that are now safe to remove from disk.
+
+    Runs under BEGIN IMMEDIATE so the running-job check and the deletes are
+    atomic against the worker: it can't claim one of these jobs in between.
+    Raises PodcastBusy if a job is running.
+
+    Media paths are slugs of show/episode titles, so two shows with the same
+    title share files; a path still referenced by another show after the
+    delete is left out of the returned list.
     """
-    paths = [
-        r["local_path"] for r in conn.execute(
-            "SELECT local_path FROM episodes WHERE podcast_id = ? AND local_path IS NOT NULL",
-            (podcast_id,),
-        )
-    ]
-    art = conn.execute("SELECT artwork_path FROM podcasts WHERE id = ?", (podcast_id,)).fetchone()
-    if art and art["artwork_path"]:
-        paths.append(art["artwork_path"])
-    episodes = "SELECT id FROM episodes WHERE podcast_id = ?"
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
     try:
+        if has_running_job(conn, podcast_id):
+            raise PodcastBusy(podcast_id)
+        paths = [
+            r["local_path"] for r in conn.execute(
+                "SELECT local_path FROM episodes WHERE podcast_id = ? AND local_path IS NOT NULL",
+                (podcast_id,),
+            )
+        ]
+        art = conn.execute("SELECT artwork_path FROM podcasts WHERE id = ?", (podcast_id,)).fetchone()
+        if art and art["artwork_path"]:
+            paths.append(art["artwork_path"])
+        episodes = "SELECT id FROM episodes WHERE podcast_id = ?"
         # Dependents first: summarize jobs reference transcribe jobs, so drop
         # the dependency links before the rows themselves.
         conn.execute(f"UPDATE jobs SET depends_on_job_id = NULL WHERE episode_id IN ({episodes})",
@@ -285,11 +331,20 @@ def delete_podcast(conn: sqlite3.Connection, podcast_id: int) -> list[str]:
         conn.execute("DELETE FROM episodes WHERE podcast_id = ?", (podcast_id,))
         conn.execute("DELETE FROM podcast_tags WHERE podcast_id = ?", (podcast_id,))
         conn.execute("DELETE FROM podcasts WHERE id = ?", (podcast_id,))
+        # This show's rows are gone, so any remaining reference is another show's.
+        unshared = [
+            p for p in paths
+            if not conn.execute(
+                "SELECT 1 FROM episodes WHERE local_path = ? "
+                "UNION ALL SELECT 1 FROM podcasts WHERE artwork_path = ? LIMIT 1",
+                (p, p),
+            ).fetchone()
+        ]
         conn.commit()
     except Exception:
         conn.rollback()
         raise
-    return paths
+    return unshared
 
 
 def has_running_job(conn: sqlite3.Connection, podcast_id: int) -> bool:

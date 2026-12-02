@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS podcasts (
     subscribed_at TEXT,
     last_synced_at TEXT,
     sync_failing_since TEXT,
+    last_sync_failed_at TEXT,
     last_sync_error TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -160,6 +161,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE podcasts ADD COLUMN sync_failing_since TEXT")
     if "last_sync_error" not in pc_cols:
         conn.execute("ALTER TABLE podcasts ADD COLUMN last_sync_error TEXT")
+    if "last_sync_failed_at" not in pc_cols:
+        conn.execute("ALTER TABLE podcasts ADD COLUMN last_sync_failed_at TEXT")
 
     # Decode HTML entities in stored text fields. Earlier feed-ingest stripped
     # tags but left entities (&amp;, &nbsp;) as literal characters. Idempotent:

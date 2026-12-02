@@ -18,6 +18,7 @@ class Podcast(BaseModel):
     subscribed_at: str | None = None
     last_synced_at: str | None = None
     sync_failing_since: str | None = None  # start of the current run of sync failures
+    last_sync_failed_at: str | None = None  # most recent failure in that run
     last_sync_error: str | None = None
     created_at: str | None = None
     topics: list[str] = []  # genre/topic tags; populated separately, not a column

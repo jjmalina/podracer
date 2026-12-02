@@ -28,8 +28,8 @@
 {% elif flash == "unsubscribe-first" %}
 <p role="alert" class="flash flash-warn">Unsubscribe before removing a show.</p>
 {% elif sync_paused %}
-<p class="flash flash-warn">Syncing paused: this feed has failed every sync since {{ podcast.sync_failing_since }} UTC
-  ({{ podcast.last_sync_error }}). A successful Sync below resumes it.</p>
+<p class="flash flash-warn">Feed looks dead: it has failed every sync since {{ podcast.sync_failing_since }} UTC
+  ({{ podcast.last_sync_error }}). It's now retried once a day instead of every sync; a successful Sync below resumes it right away.</p>
 {% elif podcast.sync_failing_since %}
 <p class="flash flash-warn">This feed has been failing since {{ podcast.sync_failing_since }} UTC: {{ podcast.last_sync_error }}</p>
 {% endif %}

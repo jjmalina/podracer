@@ -58,6 +58,7 @@ from podracer.db.jobs import (
     set_worker_watermark,
 )
 from podracer.db.podcasts import (
+    PodcastBusy,
     count_podcasts,
     delete_podcast,
     get_all_podcasts,
@@ -99,7 +100,7 @@ __all__ = [
     "set_podcast_artwork_path", "set_podcast_tags", "get_all_tags",
     "get_podcasts", "count_podcasts", "get_podcast_by_feed_url",
     "get_podcasts_to_sync", "record_sync_failure", "is_sync_paused",
-    "delete_podcast", "has_running_job",
+    "delete_podcast", "has_running_job", "PodcastBusy",
     # episodes
     "upsert_episode", "get_episode", "get_episodes", "get_episode_count",
     "get_episode_by_guid", "FEED_SCOPES",

@@ -7,6 +7,7 @@ follow, which the worker then synced twice.
 """
 import pytest
 
+import podracer.db.podcasts as podcasts_db
 from podracer.db import get_podcast_by_feed_url, subscribe, upsert_podcast
 from podracer.db.podcasts import feed_url_key
 
@@ -47,3 +48,17 @@ def test_different_feeds_stay_different(a, b):
 def test_unknown_feed_is_none(conn):
     upsert_podcast(conn, "Show", None, "https://example.com/feed")
     assert get_podcast_by_feed_url(conn, "https://other.example/feed") is None
+
+
+def test_concurrent_insert_of_same_new_feed_updates_instead_of_failing(conn, monkeypatch):
+    """Two requests for the same new feed (a double-clicked Summarize) can
+    both miss the lookup during the feed fetch; the second insert must fall
+    through to an update, not raise on UNIQUE(feed_url)."""
+    pid = upsert_podcast(conn, "Show", None, "https://example.com/feed")
+    monkeypatch.setattr(podcasts_db, "_podcast_id_for_feed", lambda c, url: None)  # the race
+    assert upsert_podcast(conn, "Show v2", None, "https://example.com/feed") == pid
+    assert conn.execute("SELECT title FROM podcasts").fetchone()[0] == "Show v2"
+
+
+def test_malformed_port_does_not_break_lookups():
+    assert feed_url_key("https://example.com:notaport/feed") == "example.com/feed"

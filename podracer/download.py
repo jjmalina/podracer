@@ -105,13 +105,20 @@ def delete_media_files(media_dir: str, relative_paths: list[str]) -> int:
         if not path.is_relative_to(root) or path == root:
             logger.warning("media_delete_outside_root", path=rel)
             continue
-        if path.is_file():
-            path.unlink()
-            removed += 1
+        try:
+            if path.is_file():
+                path.unlink()
+                removed += 1
+        except OSError:
+            # The DB rows are already gone; a stuck file is litter, not an error.
+            logger.exception("media_delete_failed", path=rel)
         parents.add(path.parent)
     for parent in parents:
-        if parent != root and parent.is_dir() and not any(parent.iterdir()):
-            parent.rmdir()
+        try:
+            if parent != root and parent.is_dir() and not any(parent.iterdir()):
+                parent.rmdir()
+        except OSError:
+            logger.exception("media_dir_prune_failed", path=str(parent))
     return removed
 
 

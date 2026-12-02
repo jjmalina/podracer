@@ -35,8 +35,13 @@ from podracer.worker import Worker
 from tests.conftest import feed_ep
 
 
-def _failing_since(conn, pid: int, ts: str) -> None:
-    conn.execute("UPDATE podcasts SET sync_failing_since = ?, last_sync_error = 'x' WHERE id = ?", (ts, pid))
+def _failing_since(conn, pid: int, ts: str, last_failed: str | None = None) -> None:
+    """Failing since ``ts``; last attempt failed at ``last_failed`` (default: now)."""
+    conn.execute(
+        "UPDATE podcasts SET sync_failing_since = ?, last_sync_error = 'x', "
+        "last_sync_failed_at = COALESCE(?, datetime('now')) WHERE id = ?",
+        (ts, last_failed, pid),
+    )
     conn.commit()
 
 
@@ -69,6 +74,27 @@ def test_only_long_dead_adhoc_feeds_are_skipped(conn):
     assert ids == {flaky_adhoc, dead_sub, healthy}
     assert is_sync_paused(conn, dead_adhoc)
     assert not is_sync_paused(conn, dead_sub)
+
+
+def test_dead_adhoc_feed_is_retried_once_a_day(conn):
+    """A paused feed isn't abandoned: once its last failed attempt is over a
+    day old it's fetched again, so an outage on our side heals by itself."""
+    pid = upsert_podcast(conn, "dead adhoc", None, "https://e/1.xml")
+    _failing_since(conn, pid, "2020-01-01 00:00:00", last_failed="2020-01-05 00:00:00")
+    assert pid in {p.id for p in get_podcasts_to_sync(conn)}
+    record_sync_failure(conn, pid, "still dead")           # retry failed -> paused again
+    assert pid not in {p.id for p in get_podcasts_to_sync(conn)}
+    assert get_podcast(conn, pid).sync_failing_since == "2020-01-01 00:00:00"
+
+
+def test_record_sync_failure_never_raises(tmp_path):
+    """It runs inside error handlers; if the DB itself is the problem it must
+    log and return, not abort the worker's sync pass or 500 a request."""
+    conn = get_connection(str(tmp_path / "x.db"))
+    init_db(conn)
+    pid = upsert_podcast(conn, "P", None, "https://e/f.xml")
+    conn.close()
+    record_sync_failure(conn, pid, "boom")  # closed connection: must not raise
 
 
 def test_worker_records_failures(conn, monkeypatch):
@@ -132,6 +158,25 @@ def test_remove_deletes_the_show_its_rows_and_files_only(tmp_path):
                            "transcripts": 1, "podcast_tags": 0}
     assert not (media / "gone").exists()           # files + emptied folder gone
     assert (media / "keep" / "k1.mp3").exists()    # other show untouched
+
+
+def test_remove_keeps_files_another_show_still_uses(tmp_path):
+    """Media paths are title slugs, so a same-titled show (e.g. the same
+    podcast re-added under a new feed URL) shares files. Removing one copy
+    must not delete audio/cover the other still references."""
+    db, media = str(tmp_path / "r.db"), tmp_path / "media"
+    gone, keep = _seed_two_shows(db, media)
+    conn = get_connection(db)
+    k1 = conn.execute("SELECT id FROM episodes WHERE guid = 'k1'").fetchone()[0]
+    conn.execute("UPDATE episodes SET local_path = 'gone/g1.mp3' WHERE id = ?", (k1,))
+    conn.execute("UPDATE podcasts SET artwork_path = 'gone/cover.jpg' WHERE id = ?", (keep,))
+    conn.commit()
+    conn.close()
+    with TestClient(create_app(Config(db_path=db, media_dir=str(media)))) as client:
+        client.post(f"/podcasts/{gone}/remove", follow_redirects=False)
+    assert (media / "gone" / "g1.mp3").exists()
+    assert (media / "gone" / "cover.jpg").exists()
+    assert _counts(db)["podcasts"] == 1
 
 
 def test_remove_refuses_subscribed_and_running(tmp_path):
