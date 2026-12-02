@@ -15,10 +15,11 @@ from podracer.db import (
     claim_next_job,
     enqueue_episode_pipeline,
     find_new_episodes,
-    get_subscribed_podcasts,
+    get_podcasts_to_sync,
     init_worker_watermark,
     mark_job_done,
     mark_job_failed,
+    record_sync_failure,
     reset_running_jobs,
     set_worker_heartbeat,
     set_worker_last_sync,
@@ -117,7 +118,12 @@ class Worker:
             logger.exception("heartbeat_write_failed")
 
     def _sync_feeds(self) -> None:
-        podcasts = get_subscribed_podcasts(self.conn)
+        # Every show is synced, subscribed or ad hoc: syncing only *lists*
+        # episodes (so an ad-hoc show's page stays current and you can pick
+        # its next episode). Queueing is separate — _enqueue_new only ever
+        # picks episodes of subscribed shows. Ad-hoc feeds that have been
+        # dead for days are skipped (get_podcasts_to_sync).
+        podcasts = get_podcasts_to_sync(self.conn)
         for podcast in podcasts:
             if self.shutdown.is_set():
                 return
@@ -131,12 +137,13 @@ class Worker:
                 # wasn't cached yet (host was down, subscribed before this landed).
                 ensure_artwork_cached(self.conn, podcast, self.cfg.media_dir)
                 logger.info("feed_synced", podcast=podcast.title, episodes=count)
-            except Exception:
+            except Exception as e:
                 # Drop any partial batch — without this, pending upserts would
                 # ride along in whatever commit happens next on this connection.
                 self.conn.rollback()
                 logger.exception("feed_sync_failed", podcast=podcast.title)
                 sentry_sdk.capture_exception()
+                record_sync_failure(self.conn, podcast.id, f"{type(e).__name__}: {e}")
         set_worker_last_sync(self.conn, _utcnow_iso())
 
     def _enqueue_new(self) -> None:

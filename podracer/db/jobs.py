@@ -1,7 +1,7 @@
 import sqlite3
 
 from podracer.db.connection import get_config, set_config
-from podracer.models import Job
+from podracer.models import EpisodeJobState, Job
 
 WATERMARK_KEY = "worker_watermark"
 LAST_SYNC_KEY = "worker_last_sync"
@@ -15,6 +15,14 @@ ACTIVE_KIND_SUBSELECT = (
     "(SELECT j.kind FROM jobs j "
     "WHERE j.episode_id = e.id AND j.status IN ('queued', 'running') "
     "ORDER BY j.id LIMIT 1)"
+)
+
+# Status of the episode's newest job (over an ``episodes e`` alias), NULL if it
+# never had one. 'failed'/'blocked' here, with no active job and no summary,
+# means the last pipeline gave up — the status badge reads "failed" rather
+# than passing it off as never-requested backlog.
+LAST_JOB_STATUS_SUBSELECT = (
+    "(SELECT j.status FROM jobs j WHERE j.episode_id = e.id ORDER BY j.id DESC LIMIT 1)"
 )
 
 # Predicate (over an ``episodes e`` alias) for "this episode still needs the
@@ -91,6 +99,38 @@ def get_active_kind(conn: sqlite3.Connection, episode_id: int) -> str | None:
         (episode_id,),
     ).fetchone()
     return row["kind"] if row else None
+
+
+def get_job_states_for_podcast(
+    conn: sqlite3.Connection, podcast_id: int,
+) -> dict[int, EpisodeJobState]:
+    """episode_id -> EpisodeJobState for one show's episodes that have any job
+    (episodes never queued are absent). One query for the whole list."""
+    rows = conn.execute(
+        f"""SELECT e.id AS episode_id,
+                   {ACTIVE_KIND_SUBSELECT} AS active_kind,
+                   {LAST_JOB_STATUS_SUBSELECT} AS last_status
+            FROM episodes e
+            WHERE e.podcast_id = ?
+              AND EXISTS (SELECT 1 FROM jobs j WHERE j.episode_id = e.id)""",
+        (podcast_id,),
+    ).fetchall()
+    return {
+        r["episode_id"]: EpisodeJobState(active_kind=r["active_kind"], last_status=r["last_status"])
+        for r in rows
+    }
+
+
+def get_job_state(conn: sqlite3.Connection, episode_id: int) -> EpisodeJobState:
+    row = conn.execute(
+        f"""SELECT {ACTIVE_KIND_SUBSELECT} AS active_kind,
+                   {LAST_JOB_STATUS_SUBSELECT} AS last_status
+            FROM episodes e WHERE e.id = ?""",
+        (episode_id,),
+    ).fetchone()
+    if not row:
+        return EpisodeJobState()
+    return EpisodeJobState(active_kind=row["active_kind"], last_status=row["last_status"])
 
 
 # ---------- Watermark + sync timestamp ----------

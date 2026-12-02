@@ -1,18 +1,33 @@
 {% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
 {% block title %}Feed — podracer{% endblock %}
 {% block content %}
 <p class="eyebrow">Feed</p>
 <h1>Recent episodes</h1>
 
+{# One place builds feed links so every filter carries the others along. #}
+{% macro feed_href(s=none, t=none, sc=none, pg=none) -%}
+/?status={{ s or status }}&amp;topic={{ (t or topic) | urlencode }}&amp;scope={{ sc or scope }}{% if pg %}&amp;page={{ pg }}{% endif %}
+{%- endmacro %}
+
 <div class="feed-controls">
+  <div class="feed-chips">
   <nav class="feed-status" aria-label="Status">
     <ul>
       {% for s in statuses %}
-      <li><a href="/?status={{ s }}&amp;topic={{ topic | urlencode }}" {% if status == s %}class="active-filter"{% endif %}>{{ s }}</a></li>
+      <li><a href="{{ feed_href(s=s) }}" {% if status == s %}class="active-filter"{% endif %}>{{ s }}</a></li>
       {% endfor %}
-      <li><a href="/?status=all&amp;topic={{ topic | urlencode }}" {% if status == "all" %}class="active-filter"{% endif %}>all</a></li>
+      <li><a href="{{ feed_href(s='all') }}" {% if status == "all" %}class="active-filter"{% endif %}>all</a></li>
     </ul>
   </nav>
+  <nav class="feed-status feed-scope" aria-label="Shows">
+    <ul>
+      {% for value, label in scopes.items() %}
+      <li><a href="{{ feed_href(sc=value) }}" {% if scope == value %}class="active-filter"{% endif %}>{{ label }}</a></li>
+      {% endfor %}
+    </ul>
+  </nav>
+  </div>
 
   {% if topics %}
   <div class="topic-filter">
@@ -24,10 +39,10 @@
     <input type="text" class="topic-filter-search" placeholder="Search topics…"
            aria-label="Search topics" autocomplete="off">
     <ul class="topic-filter-list" role="listbox">
-      <li><a role="option" href="/?status={{ status }}&amp;topic=all" data-name="all topics"
+      <li><a role="option" href="{{ feed_href(t='all') }}" data-name="all topics"
              {% if topic == "all" %}class="selected" aria-selected="true"{% endif %}>All topics</a></li>
       {% for t in topics %}
-      <li><a role="option" href="/?status={{ status }}&amp;topic={{ t | urlencode }}" data-name="{{ t | lower }}"
+      <li><a role="option" href="{{ feed_href(t=t) }}" data-name="{{ t | lower }}"
              {% if topic == t %}class="selected" aria-selected="true"{% endif %}>{{ t }}</a></li>
       {% endfor %}
     </ul>
@@ -100,20 +115,20 @@
            alt="" loading="lazy" width="40" height="40">
     </a>
     <div class="feed-row-body">
-      <a class="feed-show" href="/podcasts/{{ it.podcast_id }}">{{ it.podcast_title }}</a>
+      <span class="feed-show-line">
+        <a class="feed-show" href="/podcasts/{{ it.podcast_id }}">{{ it.podcast_title }}</a>
+        {% if not it.podcast_subscribed and scope != "adhoc" %}<span class="feed-adhoc" title="From a show you don't subscribe to">ad hoc</span>{% endif %}
+      </span>
       <a class="feed-title" href="/episodes/{{ it.id }}">{{ it.title }}</a>
     </div>
     <div class="feed-row-meta">
       {% if it.duration_seconds %}<span class="feed-dur">{{ format_duration(it.duration_seconds) }}</span>{% endif %}
       <span class="feed-time">{{ relative_time(it.recency) }}</span>
-      {# When a specific status is selected every row shares it, so only show the
-         badge in the 'all' view — or whenever a job is actively running. A
-         summarized episode is terminal: a leftover queued/running job is stale,
-         so don't let it render a contradictory 'processing' badge. #}
-      {% if it.active_kind and it.status != "summarized" %}
-        <span class="badge badge-running">{{ it.active_kind }}…</span>
-      {% elif status == "all" %}
-        <span class="badge badge-{{ it.status }}">{{ it.status }}</span>
+      {# Under the summarized filter every row would share the same badge, so
+         it's omitted; elsewhere (pending mixes queued and never-requested
+         rows) it tells them apart. #}
+      {% if status != "summarized" %}
+        {{ status_badge(it.status, it.active_kind, it.last_job_status) }}
       {% endif %}
     </div>
   </li>
@@ -123,13 +138,13 @@
 {% if pages > 1 %}
 <nav class="pager" aria-label="Pagination">
   {% if page > 1 %}
-  <a class="pager-link" href="/?status={{ status }}&amp;topic={{ topic | urlencode }}&amp;page={{ page - 1 }}">‹ Newer</a>
+  <a class="pager-link" href="{{ feed_href(pg=page - 1) }}">‹ Newer</a>
   {% else %}
   <span class="pager-link pager-disabled">‹ Newer</span>
   {% endif %}
   <span class="pager-status">Page {{ page }} of {{ pages }}</span>
   {% if page < pages %}
-  <a class="pager-link" href="/?status={{ status }}&amp;topic={{ topic | urlencode }}&amp;page={{ page + 1 }}">Older ›</a>
+  <a class="pager-link" href="{{ feed_href(pg=page + 1) }}">Older ›</a>
   {% else %}
   <span class="pager-link pager-disabled">Older ›</span>
   {% endif %}
@@ -138,8 +153,13 @@
 
 {% else %}
 <p class="feed-empty">
+  {% if scope == "adhoc" %}
+  No {% if status != "all" %}{{ status }} {% endif %}ad-hoc episodes yet. Open a show from
+  <a href="/search">search</a> and summarize a single episode without subscribing.
+  {% else %}
   No {% if status != "all" %}{{ status }} {% endif %}episodes from your
-  <a href="/podcasts">subscribed shows</a> yet.
+  <a href="/podcasts">shows</a> yet.
+  {% endif %}
 </p>
 {% endif %}
 {% endblock %}

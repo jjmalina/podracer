@@ -1,0 +1,41 @@
+{#- The one place an episode's status badge is decided.
+
+    episodes.status alone can't be shown as-is: 'pending' covers "queued",
+    "listed by a feed sync, never requested" (most of any show's back
+    catalogue) and "tried, and the pipeline gave up". So, in order:
+      - an in-flight job wins and renders as its kind ("transcribe…");
+      - newest job failed/blocked (and no summary) -> "failed";
+      - a pending episode otherwise reads "not processed";
+      - anything else shows its status.
+    A summarized episode is terminal: a leftover job never overrides it.
+
+    Pass ``process_episode`` (the Episode) and ``return_to`` (a same-site path)
+    to make an unprocessed or failed badge actionable: it becomes a button
+    that reads "process"/"retry" on hover/focus and queues the episode, then
+    returns to ``return_to``. -#}
+{% macro status_badge(status, active_kind=none, last_job_status=none, process_episode=none, return_to=none) -%}
+{%- set done = status == "summarized" -%}
+{%- set failed = not done and last_job_status in ("failed", "blocked") -%}
+{%- set label = "failed" if failed else ("not processed" if status == "pending" else status) -%}
+{%- set css = "failed" if failed else status -%}
+{%- if active_kind and not done -%}
+<span class="badge badge-running">{{ active_kind }}…</span>
+{%- elif process_episode and not done -%}
+<form method="post" action="/episodes/{{ process_episode.id }}/enqueue" class="badge-form"
+      data-title="{{ process_episode.title }}"
+      onsubmit="return confirm('Transcribe and summarize this episode?\n\n' + this.dataset.title);">
+  {%- if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif -%}
+  <button type="submit" class="badge badge-{{ css }} badge-action"
+          title="{% if failed %}The last attempt failed (see Jobs). Click to retry{% else %}Transcribe and summarize this episode{% endif %}"
+          aria-label="{{ label }}: {% if failed %}retry{% else %}process{% endif %} this episode">
+    <span class="badge-swap"><span class="badge-idle">{{ label }}</span><span class="badge-hover" aria-hidden="true">{% if failed %}retry{% else %}process{% endif %} ▸</span></span>
+  </button>
+</form>
+{%- elif failed -%}
+<span class="badge badge-failed" title="The last attempt failed (see Jobs)">failed</span>
+{%- elif status == "pending" -%}
+<span class="badge badge-pending" title="Listed from the feed; not queued for transcription">not processed</span>
+{%- else -%}
+<span class="badge badge-{{ status }}">{{ status }}</span>
+{%- endif -%}
+{%- endmacro %}

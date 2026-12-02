@@ -91,6 +91,37 @@ def download_artwork(artwork_url: str, media_dir: str, podcast_title: str) -> st
     return relative_path
 
 
+def delete_media_files(media_dir: str, relative_paths: list[str]) -> int:
+    """Remove a show's files from media_dir and prune folders left empty.
+
+    Paths come from the DB, but are still resolved and checked to sit inside
+    media_dir before anything is unlinked. Missing files are fine (already
+    gone). Returns how many files were removed."""
+    root = Path(media_dir).resolve()
+    removed = 0
+    parents: set[Path] = set()
+    for rel in relative_paths:
+        path = (root / rel.lstrip("/")).resolve()
+        if not path.is_relative_to(root) or path == root:
+            logger.warning("media_delete_outside_root", path=rel)
+            continue
+        try:
+            if path.is_file():
+                path.unlink()
+                removed += 1
+        except OSError:
+            # The DB rows are already gone; a stuck file is litter, not an error.
+            logger.exception("media_delete_failed", path=rel)
+        parents.add(path.parent)
+    for parent in parents:
+        try:
+            if parent != root and parent.is_dir() and not any(parent.iterdir()):
+                parent.rmdir()
+        except OSError:
+            logger.exception("media_dir_prune_failed", path=str(parent))
+    return removed
+
+
 def ensure_artwork_cached(conn: sqlite3.Connection, podcast: Podcast, media_dir: str) -> bool:
     """Cache a podcast's cover locally if it isn't already; return True when a
     usable local copy exists afterwards.

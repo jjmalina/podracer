@@ -424,8 +424,39 @@ td small { color: var(--pr-muted); }
 .badge-downloaded { --badge-dot: var(--pr-info); }
 .badge-transcribed { --badge-dot: var(--pr-accent); }
 .badge-summarized { --badge-dot: var(--pr-ok); }
+.badge-failed { --badge-dot: var(--pr-danger); color: var(--pr-danger); }
 .badge-sub { --badge-dot: var(--pr-accent); color: var(--pr-accent); border-color: var(--pr-accent); }
 .badge-topic { text-transform: none; letter-spacing: 0.02em; }
+
+/* An actionable status badge: looks like its badge until hovered/focused,
+   then reads "process" in the accent (see status_badge in _macros.html).
+   button.badge.badge-action outranks the generic button rules. */
+.badge-form { display: inline; margin: 0; }
+button.badge.badge-action {
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.625rem;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  border-color: var(--pr-line-strong);
+  background: transparent;
+  cursor: pointer;
+}
+button.badge.badge-action:hover, button.badge.badge-action:focus-visible {
+  border-color: var(--pr-accent);
+  color: var(--pr-accent);
+  background: transparent;
+}
+button.badge.badge-action:hover::before, button.badge.badge-action:focus-visible::before {
+  background: var(--pr-accent);
+  border-color: var(--pr-accent);
+}
+/* Both labels share one grid cell, so swapping them never changes the width. */
+.badge-swap { display: inline-grid; }
+.badge-swap > span { grid-area: 1 / 1; }
+.badge-hover { visibility: hidden; }
+.badge-action:hover .badge-idle, .badge-action:focus-visible .badge-idle { visibility: hidden; }
+.badge-action:hover .badge-hover, .badge-action:focus-visible .badge-hover { visibility: visible; }
 .badge-topic::before { display: none; }
 a.badge-topic { text-decoration: none; }
 a.badge-topic:hover { border-color: var(--pr-accent); color: var(--pr-accent); }
@@ -716,6 +747,19 @@ article.result { display: flex; gap: 0.9rem; align-items: flex-start; }
 }
 .pod-led-on { background: var(--pr-accent); }
 
+/* Library sections: subscribed shows first, then ad-hoc (unsubscribed) ones. */
+.library-section { margin-top: 1.75rem; }
+.library-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin-bottom: 0.25rem;
+}
+.library-section-head h2 { margin: 0; font-size: 1.05rem; }
+.library-section-count { font-family: var(--pr-mono); font-size: 0.7rem; color: var(--pr-muted); }
+.library-section-note { margin: 0 0 0.9rem; font-size: 0.8rem; color: var(--pr-muted); }
+.library-section-adhoc .pod-tile-cover { opacity: 0.85; }
+
 /* Library view toggle (grid / table) */
 .library-bar {
   display: flex;
@@ -758,6 +802,13 @@ td.cover-col { width: 40px; padding-right: 0.5rem; }
   margin: 1rem 0 1.25rem;
 }
 .feed-controls .feed-status { margin: 0; }
+.feed-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+}
+.feed-scope { padding-left: 1.25rem; border-left: 1px solid var(--pr-line); }
 
 .feed-status { margin: 1rem 0 1.25rem; }
 
@@ -869,6 +920,24 @@ td.cover-col { width: 40px; padding-right: 0.5rem; }
   text-overflow: ellipsis;
 }
 .feed-show:hover { color: var(--pr-accent); }
+.feed-show-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-width: 0;
+}
+/* Marks a feed row from a show you don't subscribe to (an ad-hoc summary). */
+.feed-adhoc {
+  flex-shrink: 0;
+  font-family: var(--pr-mono);
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--pr-muted);
+  border: 1px dashed var(--pr-line-strong);
+  border-radius: 2px;
+  padding: 0.05rem 0.3rem;
+}
 .feed-title {
   font-weight: 600;
   font-size: 0.95rem;
@@ -938,3 +1007,8 @@ a.pager-link:hover { color: var(--pr-accent); border-color: var(--pr-accent); }
   border-color: var(--pr-line);
   pointer-events: none;
 }
+
+/* Feed preview: ad-hoc summarize column */
+.browse-note { margin: 0.75rem 0 0; font-size: 0.8rem; color: var(--pr-muted); }
+.browse-action { width: 1%; white-space: nowrap; text-align: right; }
+.browse-action .badge { text-decoration: none; }
