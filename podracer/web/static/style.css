@@ -979,5 +979,5 @@ a.pager-link:hover { color: var(--pr-accent); border-color: var(--pr-accent); }
 
 /* Feed preview: ad-hoc summarize column */
 .browse-note { margin: 0.75rem 0 0; font-size: 0.8rem; color: var(--pr-muted); }
-.browse-action { width: 1%; white-space: nowrap; text-align: right; }
+.browse-action, .row-action { width: 1%; white-space: nowrap; text-align: right; }
 .browse-action .badge { text-decoration: none; }

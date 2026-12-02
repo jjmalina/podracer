@@ -1,7 +1,7 @@
 import sqlite3
 from typing import TypedDict
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 
 from podracer.db import (
@@ -148,14 +148,34 @@ def episode_detail(request: Request, episode_id: int, db: sqlite3.Connection = D
     })
 
 
+def _local_path(url: str | None) -> str | None:
+    """``url`` if it's a same-site path ('/podcasts/3?status=all'), else None.
+
+    Rejects '//host' and '/\\host' (browsers treat both as another origin), so
+    a return_to form field can't be turned into an open redirect."""
+    if not url or not url.startswith("/") or url.startswith("//") or "\\" in url:
+        return None
+    return url
+
+
 @router.post("/episodes/{episode_id}/enqueue")
-def enqueue_episode(request: Request, episode_id: int, db: sqlite3.Connection = Depends(get_db)):
+def enqueue_episode(
+    request: Request, episode_id: int,
+    return_to: str | None = Form(None),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """Queue the pipeline for one episode. ``return_to`` (a same-site path)
+    sends you back to the page you clicked from, e.g. a podcast's episode
+    list, instead of the episode page."""
     cfg = request.app.state.cfg
     episode = get_episode(db, episode_id)
     if not episode:
         return RedirectResponse(url="/", status_code=303)
 
     result = enqueue_episode_pipeline(db, episode_id, max_attempts=cfg.max_attempts)
+    back = _local_path(return_to)
+    if back:
+        return RedirectResponse(url=back, status_code=303)
     flash = "enqueued" if result else "already-queued"
     return RedirectResponse(url=f"/episodes/{episode_id}?flash={flash}", status_code=303)
 

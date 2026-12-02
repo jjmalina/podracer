@@ -5,11 +5,13 @@ episode list but never auto-queues from it), its recent episodes are listed
 like a sync would, and the pipeline is queued for the chosen episode only. A
 show you already follow stays subscribed.
 """
+import pytest
 from fastapi.testclient import TestClient
 
 import podracer.web.routes.search as search_routes
 from podracer.config import Config
 from podracer.db import (
+    enqueue_episode_pipeline,
     find_new_episodes,
     get_connection,
     init_db,
@@ -145,3 +147,53 @@ def test_status_badge_separates_queued_from_never_requested(tmp_path, monkeypatc
     assert "transcribe…</span>" in html
     assert ">pending</span>" not in html
     assert "transcribe…</span>" in feed_html
+
+
+def _seed_listing(db_path: str) -> int:
+    """One show with a never-requested, a queued, and a summarized episode."""
+    conn = get_connection(db_path)
+    init_db(conn)
+    pid = upsert_podcast(conn, "Show", None, FEED)
+    for guid in ("idle", "queued", "done"):
+        upsert_episode(conn, pid, feed_ep(guid, title=guid))
+    conn.commit()
+    ids = {r["guid"]: r["id"] for r in conn.execute("SELECT id, guid FROM episodes")}
+    enqueue_episode_pipeline(conn, ids["queued"])
+    save_summary(conn, ids["done"], '{"summary": "x"}', "m", "b")
+    conn.commit()
+    conn.close()
+    return pid
+
+
+def test_listing_offers_process_only_for_unprocessed_rows(tmp_path):
+    db = str(tmp_path / "g.db")
+    pid = _seed_listing(db)
+    with _client(db) as client:
+        html = client.get(f"/podcasts/{pid}?status=all").text
+    idle_id = _query(db, "SELECT id FROM episodes WHERE guid = 'idle'")[0][0]
+    assert html.count(">Process</button>") == 1
+    assert f'action="/episodes/{idle_id}/enqueue"' in html
+
+
+def test_process_from_listing_queues_and_returns_to_listing(tmp_path):
+    db = str(tmp_path / "h.db")
+    pid = _seed_listing(db)
+    idle_id = _query(db, "SELECT id FROM episodes WHERE guid = 'idle'")[0][0]
+    back = f"/podcasts/{pid}?status=all#ep-{idle_id}"
+    with _client(db) as client:
+        resp = client.post(f"/episodes/{idle_id}/enqueue", data={"return_to": back},
+                           follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == back
+    assert _query(db, f"SELECT COUNT(*) FROM jobs WHERE episode_id = {idle_id}")[0][0] == 2
+
+
+@pytest.mark.parametrize("evil", ["https://evil.example/", "//evil.example/", "/\\evil.example/", "javascript:x"])
+def test_return_to_cannot_leave_the_site(tmp_path, evil):
+    db = str(tmp_path / "i.db")
+    _seed_listing(db)
+    idle_id = _query(db, "SELECT id FROM episodes WHERE guid = 'idle'")[0][0]
+    with _client(db) as client:
+        resp = client.post(f"/episodes/{idle_id}/enqueue", data={"return_to": evil},
+                           follow_redirects=False)
+    assert resp.headers["location"] == f"/episodes/{idle_id}?flash=enqueued"
