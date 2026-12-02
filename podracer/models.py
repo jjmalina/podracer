@@ -17,6 +17,8 @@ class Podcast(BaseModel):
     subscribed: bool = False
     subscribed_at: str | None = None
     last_synced_at: str | None = None
+    sync_failing_since: str | None = None  # start of the current run of sync failures
+    last_sync_error: str | None = None
     created_at: str | None = None
     topics: list[str] = []  # genre/topic tags; populated separately, not a column
 
@@ -51,6 +53,15 @@ class FeedItem(BaseModel):
     status: str = "pending"
     duration_seconds: int | None = None
     active_kind: str | None = None  # kind of the in-flight job, if any
+    last_job_status: str | None = None  # status of the newest job, if any
+
+
+class EpisodeJobState(BaseModel):
+    """An episode's job situation, for its status badge: the kind of its
+    in-flight job (None when idle) and the status of its newest job (None
+    when it never had one)."""
+    active_kind: str | None = None
+    last_status: str | None = None
 
 
 class EpisodeListItem(BaseModel):

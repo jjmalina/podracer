@@ -424,6 +424,7 @@ td small { color: var(--pr-muted); }
 .badge-downloaded { --badge-dot: var(--pr-info); }
 .badge-transcribed { --badge-dot: var(--pr-accent); }
 .badge-summarized { --badge-dot: var(--pr-ok); }
+.badge-failed { --badge-dot: var(--pr-danger); color: var(--pr-danger); }
 .badge-sub { --badge-dot: var(--pr-accent); color: var(--pr-accent); border-color: var(--pr-accent); }
 .badge-topic { text-transform: none; letter-spacing: 0.02em; }
 

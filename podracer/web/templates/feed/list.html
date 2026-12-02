@@ -128,7 +128,7 @@
          it's omitted; elsewhere (pending mixes queued and never-requested
          rows) it tells them apart. #}
       {% if status != "summarized" %}
-        {{ status_badge(it.status, it.active_kind) }}
+        {{ status_badge(it.status, it.active_kind, it.last_job_status) }}
       {% endif %}
     </div>
   </li>

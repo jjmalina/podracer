@@ -14,7 +14,7 @@
         <a href="/podcasts/{{ podcast.id }}">{{ podcast.title }}</a>
         {% if episode.published_at %} · {{ episode.published_at[:10] }}{% endif %}
         {% if episode.duration_seconds %} · {{ format_duration(episode.duration_seconds) }}{% endif %}
-        · {{ status_badge(episode.status, active_job.kind if active_job else none) }}
+        · {{ status_badge(episode.status, job_state.active_kind, job_state.last_status) }}
       </p>
     </hgroup>
   </div>

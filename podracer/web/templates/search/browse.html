@@ -51,8 +51,8 @@
       <td class="browse-action">
         {% if have and have.status == "summarized" %}
         <a class="badge badge-summarized" href="/episodes/{{ have.id }}">summarized</a>
-        {% elif have and active.get(have.id) %}
-        <a class="badge badge-running" href="/episodes/{{ have.id }}">{{ active[have.id] }}…</a>
+        {% elif have and jobs.get(have.id) and jobs[have.id].active_kind %}
+        <a class="badge badge-running" href="/episodes/{{ have.id }}">{{ jobs[have.id].active_kind }}…</a>
         {% else %}
         <form method="post" action="/search/summarize" style="margin:0">
           <input type="hidden" name="feed_url" value="{{ feed_url }}">

@@ -21,6 +21,19 @@
   </div>
 </div>
 
+{% if flash == "sync-failed" %}
+<p role="alert" class="flash flash-warn">Sync failed: {{ podcast.last_sync_error }}</p>
+{% elif flash == "busy" %}
+<p role="alert" class="flash flash-warn">An episode of this show is being processed right now. Try removing it again once that job finishes.</p>
+{% elif flash == "unsubscribe-first" %}
+<p role="alert" class="flash flash-warn">Unsubscribe before removing a show.</p>
+{% elif sync_paused %}
+<p class="flash flash-warn">Syncing paused: this feed has failed every sync since {{ podcast.sync_failing_since }} UTC
+  ({{ podcast.last_sync_error }}). A successful Sync below resumes it.</p>
+{% elif podcast.sync_failing_since %}
+<p class="flash flash-warn">This feed has been failing since {{ podcast.sync_failing_since }} UTC: {{ podcast.last_sync_error }}</p>
+{% endif %}
+
 {% if podcast.subscribed %}
 <form method="post" action="/podcasts/{{ podcast.id }}/unsubscribe" style="display:inline">
   <button type="submit" class="outline secondary">Unsubscribe</button>
@@ -32,10 +45,17 @@
 {% endif %}
 <form method="post" action="/podcasts/{{ podcast.id }}/sync" style="display:inline">
   <button type="submit" class="outline"
-          title="Fetch the newest {{ sync_limit }} episodes from the feed into this list. The button transcribes nothing: the worker auto-queues only episodes of subscribed shows published after you subscribed; process anything else by clicking its "not processed" badge below.">
+          title="Fetch the newest {{ sync_limit }} episodes from the feed into this list. The button transcribes nothing: the worker auto-queues only episodes of subscribed shows published after you subscribed; process anything else by clicking its status badge below.">
     Sync latest {{ sync_limit }} episodes
   </button>
 </form>
+{% if not podcast.subscribed %}
+<form method="post" action="/podcasts/{{ podcast.id }}/remove" style="display:inline"
+      data-msg="Remove {{ podcast.title }}?&#10;&#10;This deletes its {{ episode_total }} episodes{% if summarized_count %}, including {{ summarized_count }} summar{{ 'y' if summarized_count == 1 else 'ies' }}{% endif %}, plus transcripts and downloaded audio. It can't be undone."
+      onsubmit="return confirm(this.dataset.msg);">
+  <button type="submit" class="outline secondary">Remove show</button>
+</form>
+{% endif %}
 
 <h2>Episodes</h2>
 <nav>
@@ -61,7 +81,8 @@
     <tr id="ep-{{ ep.id }}">
       <td class="mono">{{ (ep.published_at or "")[:10] }}</td>
       <td class="mono">{{ format_duration(ep.duration_seconds) }}</td>
-      <td>{{ status_badge(ep.status, active.get(ep.id), process_episode=ep,
+      {% set js = jobs.get(ep.id) %}
+      <td>{{ status_badge(ep.status, js.active_kind if js else none, js.last_status if js else none, process_episode=ep,
                           return_to="/podcasts/%d?status=%s#ep-%d" % (podcast.id, current_status, ep.id)) }}</td>
       <td><a href="/episodes/{{ ep.id }}">{{ ep.title }}</a></td>
     </tr>

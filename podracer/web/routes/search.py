@@ -5,9 +5,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from podracer.db import (
     enqueue_episode_pipeline,
-    get_active_kinds_for_podcast,
     get_episode_by_guid,
     get_episodes,
+    get_job_states_for_podcast,
     get_podcast,
     get_podcast_by_feed_url,
     subscribe,
@@ -59,7 +59,7 @@ def browse_feed(request: Request, feed_url: str, db: sqlite3.Connection = Depend
     # their status) instead of offering to summarize them again.
     podcast = get_podcast_by_feed_url(db, feed_url)
     known = {ep.guid: ep for ep in get_episodes(db, podcast.id)} if podcast else {}
-    active = get_active_kinds_for_podcast(db, podcast.id) if podcast else {}
+    jobs = get_job_states_for_podcast(db, podcast.id) if podcast else {}
     return request.app.state.templates.TemplateResponse(request, "search/browse.html", {
         "request": request,
         "meta": meta,
@@ -67,7 +67,7 @@ def browse_feed(request: Request, feed_url: str, db: sqlite3.Connection = Depend
         "feed_url": feed_url,
         "podcast": podcast,
         "known": known,
-        "active": active,
+        "jobs": jobs,
         "format_duration": _format_duration,
     })
 

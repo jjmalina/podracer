@@ -1,4 +1,5 @@
 import sqlite3
+from urllib.parse import urlsplit
 
 from podracer.models import Podcast
 
@@ -28,6 +29,33 @@ def _attach_topics(conn: sqlite3.Connection, podcasts: list[Podcast]) -> list[Po
     return podcasts
 
 
+def feed_url_key(feed_url: str) -> str:
+    """The identity of a feed URL for matching shows: spellings that reach the
+    same feed (http vs https, 'www.', host case, a default port, a trailing
+    slash) share one key. Path case and the query string are kept, since
+    servers can treat those as different feeds.
+
+    The stored feed_url keeps whatever spelling first added the show; only
+    lookups go through the key, so the same show reached via a slightly
+    different URL (search result vs pasted link) is not added twice."""
+    parts = urlsplit(feed_url.strip())
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    port = f":{parts.port}" if parts.port and parts.port not in (80, 443) else ""
+    path = parts.path.rstrip("/")
+    query = f"?{parts.query}" if parts.query else ""
+    return f"{host}{port}{path}{query}"
+
+
+def _podcast_id_for_feed(conn: sqlite3.Connection, feed_url: str) -> int | None:
+    # A Python scan, not SQL: the key isn't stored, and the podcasts table is
+    # one row per show (tens of rows), so this is cheaper than a migration.
+    key = feed_url_key(feed_url)
+    for row in conn.execute("SELECT id, feed_url FROM podcasts ORDER BY id"):
+        if feed_url_key(row["feed_url"]) == key:
+            return row["id"]
+    return None
+
+
 def upsert_podcast(
     conn: sqlite3.Connection,
     title: str,
@@ -36,18 +64,25 @@ def upsert_podcast(
     artwork_url: str | None = None,
     description: str | None = None,
 ) -> int:
-    conn.execute(
+    """Insert a show, or refresh the metadata of the one already stored under
+    an equivalent feed URL (see feed_url_key). Never touches `subscribed`."""
+    existing = _podcast_id_for_feed(conn, feed_url)
+    if existing is not None:
+        conn.execute(
+            """UPDATE podcasts SET title = ?, author = ?, artwork_url = ?, description = ?
+               WHERE id = ?""",
+            (title, author, artwork_url, description, existing),
+        )
+        conn.commit()
+        return existing
+    cur = conn.execute(
         """INSERT INTO podcasts (title, author, feed_url, artwork_url, description)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(feed_url) DO UPDATE SET
-             title=excluded.title, author=excluded.author,
-             artwork_url=excluded.artwork_url,
-             description=excluded.description""",
+           VALUES (?, ?, ?, ?, ?)""",
         (title, author, feed_url, artwork_url, description),
     )
     conn.commit()
-    row = conn.execute("SELECT id FROM podcasts WHERE feed_url = ?", (feed_url,)).fetchone()
-    return row["id"]
+    assert cur.lastrowid is not None
+    return cur.lastrowid
 
 
 def subscribe(conn: sqlite3.Connection, podcast_id: int) -> None:
@@ -76,10 +111,9 @@ def get_podcast(conn: sqlite3.Connection, podcast_id: int) -> Podcast | None:
 
 
 def get_podcast_by_feed_url(conn: sqlite3.Connection, feed_url: str) -> Podcast | None:
-    row = conn.execute("SELECT * FROM podcasts WHERE feed_url = ?", (feed_url,)).fetchone()
-    if not row:
-        return None
-    return _attach_topics(conn, [_from_row(row)])[0]
+    """The show stored under an equivalent feed URL (see feed_url_key)."""
+    podcast_id = _podcast_id_for_feed(conn, feed_url)
+    return get_podcast(conn, podcast_id) if podcast_id is not None else None
 
 
 def get_subscribed_podcasts(conn: sqlite3.Connection) -> list[Podcast]:
@@ -169,11 +203,102 @@ def count_podcasts(
 
 
 def update_podcast_synced(conn: sqlite3.Connection, podcast_id: int) -> None:
+    """A successful sync: stamp it and clear any failure run (which also
+    un-pauses a dead ad-hoc feed that came back)."""
     conn.execute(
-        "UPDATE podcasts SET last_synced_at = datetime('now') WHERE id = ?",
+        "UPDATE podcasts SET last_synced_at = datetime('now'), "
+        "sync_failing_since = NULL, last_sync_error = NULL WHERE id = ?",
         (podcast_id,),
     )
     conn.commit()
+
+
+# An ad-hoc (unsubscribed) show whose feed has failed every sync for this long
+# is treated as dead: the worker stops fetching it (and stops logging/alerting
+# on it every interval) until a manual Sync succeeds. Subscribed shows are
+# never paused — a broken feed you follow should keep surfacing errors.
+DEAD_FEED_PAUSE_DAYS = 3
+
+# Over a ``podcasts p`` alias; one bound param: dead_feed_cutoff().
+SYNC_PAUSED_PREDICATE = (
+    "(p.subscribed = 0 AND p.sync_failing_since IS NOT NULL "
+    "AND p.sync_failing_since <= datetime('now', ?))"
+)
+
+
+def dead_feed_cutoff(days: int = DEAD_FEED_PAUSE_DAYS) -> str:
+    return f"-{int(days)} days"
+
+
+def record_sync_failure(conn: sqlite3.Connection, podcast_id: int, error: str) -> None:
+    """Note a failed sync. sync_failing_since keeps the *first* failure of the
+    current run, so the pause window measures how long the feed has been dead."""
+    conn.execute(
+        "UPDATE podcasts SET sync_failing_since = COALESCE(sync_failing_since, datetime('now')), "
+        "last_sync_error = ? WHERE id = ?",
+        (error[:500], podcast_id),
+    )
+    conn.commit()
+
+
+def get_podcasts_to_sync(conn: sqlite3.Connection) -> list[Podcast]:
+    """Every show the worker should fetch: subscribed and ad hoc alike, minus
+    ad-hoc shows whose feed is dead (SYNC_PAUSED_PREDICATE)."""
+    rows = conn.execute(
+        f"SELECT p.* FROM podcasts p WHERE NOT {SYNC_PAUSED_PREDICATE} ORDER BY p.id",
+        (dead_feed_cutoff(),),
+    ).fetchall()
+    return _attach_topics(conn, [_from_row(r) for r in rows])
+
+
+def is_sync_paused(conn: sqlite3.Connection, podcast_id: int) -> bool:
+    row = conn.execute(
+        f"SELECT {SYNC_PAUSED_PREDICATE} AS paused FROM podcasts p WHERE p.id = ?",
+        (dead_feed_cutoff(), podcast_id),
+    ).fetchone()
+    return bool(row and row["paused"])
+
+
+def delete_podcast(conn: sqlite3.Connection, podcast_id: int) -> list[str]:
+    """Delete a show and everything hanging off it — jobs, summaries,
+    transcripts, episodes, topic links — in one transaction (the schema
+    doesn't cascade these). Returns the media-relative paths of its files
+    (episode audio + cached cover) for the caller to remove from disk.
+    """
+    paths = [
+        r["local_path"] for r in conn.execute(
+            "SELECT local_path FROM episodes WHERE podcast_id = ? AND local_path IS NOT NULL",
+            (podcast_id,),
+        )
+    ]
+    art = conn.execute("SELECT artwork_path FROM podcasts WHERE id = ?", (podcast_id,)).fetchone()
+    if art and art["artwork_path"]:
+        paths.append(art["artwork_path"])
+    episodes = "SELECT id FROM episodes WHERE podcast_id = ?"
+    try:
+        # Dependents first: summarize jobs reference transcribe jobs, so drop
+        # the dependency links before the rows themselves.
+        conn.execute(f"UPDATE jobs SET depends_on_job_id = NULL WHERE episode_id IN ({episodes})",
+                     (podcast_id,))
+        for table in ("jobs", "summaries", "transcripts"):
+            conn.execute(f"DELETE FROM {table} WHERE episode_id IN ({episodes})", (podcast_id,))
+        conn.execute("DELETE FROM episodes WHERE podcast_id = ?", (podcast_id,))
+        conn.execute("DELETE FROM podcast_tags WHERE podcast_id = ?", (podcast_id,))
+        conn.execute("DELETE FROM podcasts WHERE id = ?", (podcast_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return paths
+
+
+def has_running_job(conn: sqlite3.Connection, podcast_id: int) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM jobs j JOIN episodes e ON e.id = j.episode_id "
+        "WHERE e.podcast_id = ? AND j.status = 'running' LIMIT 1",
+        (podcast_id,),
+    ).fetchone()
+    return row is not None
 
 
 def set_podcast_artwork_path(conn: sqlite3.Connection, podcast_id: int, path: str) -> None:

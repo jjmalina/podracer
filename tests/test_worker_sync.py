@@ -8,7 +8,7 @@ import pytest
 
 import podracer.process as process_mod
 from podracer.config import Config
-from podracer.db import find_new_episodes, get_podcast, subscribe, upsert_episode, upsert_podcast
+from podracer.db import find_new_episodes, get_podcast, subscribe, unsubscribe, upsert_episode, upsert_podcast
 from podracer.models import FeedMetadata
 from podracer.process import SYNC_EPISODE_LIMIT
 from podracer.worker import Worker
@@ -158,4 +158,30 @@ def test_adhoc_show_is_synced_but_never_auto_queued(conn, feeds):
     assert _episode_count(conn, pid) == 2
     assert get_podcast(conn, pid).last_synced_at is not None
     assert find_new_episodes(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+
+
+def test_unsubscribed_show_with_old_watermark_is_synced_but_never_auto_queued(conn, feeds):
+    """The case that would actually cost money: a show you subscribed to and
+    then unsubscribed from keeps its subscribed_at watermark, and a sync brings
+    in episodes published after it. Only `subscribed = 1` in find_new_episodes
+    stops those being queued. (A never-subscribed show has no watermark, so it
+    can't catch a regression here.) Re-subscribing resets the watermark, so
+    the synced backlog stays unqueued then too."""
+    pid = _make_podcast(conn, "https://x/was-subbed")
+    conn.execute("UPDATE podcasts SET subscribed_at = '2020-01-01 00:00:00' WHERE id = ?", (pid,))
+    unsubscribe(conn, pid)
+    new = feed_ep("new1")
+    new.published_at = "2026-01-01T00:00:00"
+    feeds["https://x/was-subbed"] = [new, feed_ep("undated")]
+
+    worker = Worker(conn, _cfg())
+    worker._sync_feeds()
+    worker._enqueue_new()
+    assert _episode_count(conn, pid) == 2
+    assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+
+    subscribe(conn, pid)
+    worker._sync_feeds()
+    worker._enqueue_new()
     assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0

@@ -7,6 +7,7 @@ from fastapi.responses import RedirectResponse
 from podracer.db import (
     enqueue_episode_pipeline,
     get_episode,
+    get_job_state,
     get_podcast,
     get_summary,
     get_transcript,
@@ -143,6 +144,7 @@ def episode_detail(request: Request, episode_id: int, db: sqlite3.Connection = D
         "orphan": orphan,
         "has_transcript": has_transcript,
         "active_job": dict(active_job) if active_job else None,
+        "job_state": get_job_state(db, episode_id),
         "flash": request.query_params.get("flash"),
         "format_duration": _format_duration,
     })

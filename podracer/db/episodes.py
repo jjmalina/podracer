@@ -1,6 +1,6 @@
 import sqlite3
 
-from podracer.db.jobs import ACTIVE_KIND_SUBSELECT
+from podracer.db.jobs import ACTIVE_KIND_SUBSELECT, LAST_JOB_STATUS_SUBSELECT
 from podracer.db.podcasts import tag_filter_clause
 from podracer.models import Episode, EpisodeListItem, FeedEpisode, FeedItem
 
@@ -119,7 +119,8 @@ _RECENT_SELECT = f"""
         e.duration_seconds AS duration_seconds,
         p.title AS podcast_title,
         p.subscribed AS podcast_subscribed,
-        {ACTIVE_KIND_SUBSELECT} AS active_kind
+        {ACTIVE_KIND_SUBSELECT} AS active_kind,
+        {LAST_JOB_STATUS_SUBSELECT} AS last_job_status
     {_FEED_WHERE}
     ORDER BY recency DESC, e.id DESC
     LIMIT ? OFFSET ?
