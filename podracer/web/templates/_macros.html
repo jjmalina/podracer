@@ -1,0 +1,17 @@
+{#- The one place an episode's status badge is decided.
+
+    episodes.status 'pending' covers both "queued for the pipeline" and
+    "listed by a feed sync, never requested" (most of any show's back
+    catalogue), so the raw column can't be shown as-is: an in-flight job wins
+    and renders as its kind, and a pending episode with no job reads
+    "not processed". A summarized episode is terminal, so a leftover
+    queued/running job never overrides it. -#}
+{% macro status_badge(status, active_kind=none) -%}
+{%- if active_kind and status != "summarized" -%}
+<span class="badge badge-running">{{ active_kind }}…</span>
+{%- elif status == "pending" -%}
+<span class="badge badge-pending" title="Listed from the feed; not queued for transcription">not processed</span>
+{%- else -%}
+<span class="badge badge-{{ status }}">{{ status }}</span>
+{%- endif -%}
+{%- endmacro %}

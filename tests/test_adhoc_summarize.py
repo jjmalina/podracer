@@ -119,3 +119,24 @@ def test_browse_marks_queued_and_summarized_episodes(tmp_path, monkeypatch):
     # g3 is in flight -> a job badge, not a button; the other two keep the button.
     assert 'class="badge badge-running" href="/episodes/1"' in html
     assert html.count('name="guid"') == 2
+
+
+def test_status_badge_separates_queued_from_never_requested(tmp_path, monkeypatch):
+    """'pending' covers both a queued episode and backlog a sync merely listed;
+    the podcast page must not show the backlog as if it were about to run."""
+    _fake_feed(monkeypatch)
+    db = str(tmp_path / "f.db")
+    conn = get_connection(db)
+    init_db(conn)
+    pid = upsert_podcast(conn, "Show", None, FEED)
+    upsert_episode(conn, pid, feed_ep("g1", title="Oldest"))  # listed, never requested
+    conn.commit()
+    conn.close()
+    with _client(db) as client:
+        client.post("/search/summarize", data={"feed_url": FEED, "guid": "g3"}, follow_redirects=False)
+        html = client.get(f"/podcasts/{pid}?status=all").text
+        feed_html = client.get("/?scope=all&status=pending").text
+    assert html.count("not processed</span>") == 1
+    assert "transcribe…</span>" in html
+    assert ">pending</span>" not in html
+    assert "transcribe…</span>" in feed_html

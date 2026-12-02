@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
 {% block title %}Feed — podracer{% endblock %}
 {% block content %}
 <p class="eyebrow">Feed</p>
@@ -123,14 +124,11 @@
     <div class="feed-row-meta">
       {% if it.duration_seconds %}<span class="feed-dur">{{ format_duration(it.duration_seconds) }}</span>{% endif %}
       <span class="feed-time">{{ relative_time(it.recency) }}</span>
-      {# When a specific status is selected every row shares it, so only show the
-         badge in the 'all' view — or whenever a job is actively running. A
-         summarized episode is terminal: a leftover queued/running job is stale,
-         so don't let it render a contradictory 'processing' badge. #}
-      {% if it.active_kind and it.status != "summarized" %}
-        <span class="badge badge-running">{{ it.active_kind }}…</span>
-      {% elif status == "all" %}
-        <span class="badge badge-{{ it.status }}">{{ it.status }}</span>
+      {# Under the summarized filter every row would share the same badge, so
+         it's omitted; elsewhere (pending mixes queued and never-requested
+         rows) it tells them apart. #}
+      {% if status != "summarized" %}
+        {{ status_badge(it.status, it.active_kind) }}
       {% endif %}
     </div>
   </li>

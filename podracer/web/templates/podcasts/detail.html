@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
 {% block title %}{{ podcast.title }} — podracer{% endblock %}
 {% block content %}
 <div class="podcast-head">
@@ -60,7 +61,7 @@
     <tr>
       <td class="mono">{{ (ep.published_at or "")[:10] }}</td>
       <td class="mono">{{ format_duration(ep.duration_seconds) }}</td>
-      <td><span class="badge badge-{{ ep.status }}">{{ ep.status }}</span></td>
+      <td>{{ status_badge(ep.status, active.get(ep.id)) }}</td>
       <td><a href="/episodes/{{ ep.id }}">{{ ep.title }}</a></td>
     </tr>
     {% endfor %}

@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from podracer import logger
 from podracer.artwork import placeholder_initial, placeholder_svg
 from podracer.db import (
+    get_active_kinds_for_podcast,
     get_all_podcasts,
     get_episode_count,
     get_episodes,
@@ -133,6 +134,7 @@ def podcast_detail(
         "request": request,
         "podcast": podcast,
         "episodes": episodes,
+        "active": get_active_kinds_for_podcast(db, podcast_id),
         "format_duration": _format_duration,
         "current_status": status,
         "statuses": STATUSES,
