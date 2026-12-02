@@ -5,10 +5,27 @@
     catalogue), so the raw column can't be shown as-is: an in-flight job wins
     and renders as its kind, and a pending episode with no job reads
     "not processed". A summarized episode is terminal, so a leftover
-    queued/running job never overrides it. -#}
-{% macro status_badge(status, active_kind=none) -%}
+    queued/running job never overrides it.
+
+    Pass ``process_episode`` (the Episode) and ``return_to`` (a same-site path)
+    to make an unprocessed badge actionable: it becomes a button that reads
+    "process" on hover/focus and queues the episode, then returns to
+    ``return_to``. -#}
+{% macro status_badge(status, active_kind=none, process_episode=none, return_to=none) -%}
+{%- set label = "not processed" if status == "pending" else status -%}
 {%- if active_kind and status != "summarized" -%}
 <span class="badge badge-running">{{ active_kind }}…</span>
+{%- elif process_episode and status != "summarized" -%}
+<form method="post" action="/episodes/{{ process_episode.id }}/enqueue" class="badge-form"
+      data-title="{{ process_episode.title }}"
+      onsubmit="return confirm('Transcribe and summarize this episode?\n\n' + this.dataset.title);">
+  {%- if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif -%}
+  <button type="submit" class="badge badge-{{ status }} badge-action"
+          title="Transcribe and summarize this episode"
+          aria-label="{{ label }}: process this episode">
+    <span class="badge-swap"><span class="badge-idle">{{ label }}</span><span class="badge-hover" aria-hidden="true">process ▸</span></span>
+  </button>
+</form>
 {%- elif status == "pending" -%}
 <span class="badge badge-pending" title="Listed from the feed; not queued for transcription">not processed</span>
 {%- else -%}

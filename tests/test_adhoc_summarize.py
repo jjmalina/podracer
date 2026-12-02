@@ -171,7 +171,8 @@ def test_listing_offers_process_only_for_unprocessed_rows(tmp_path):
     with _client(db) as client:
         html = client.get(f"/podcasts/{pid}?status=all").text
     idle_id = _query(db, "SELECT id FROM episodes WHERE guid = 'idle'")[0][0]
-    assert html.count(">Process</button>") == 1
+    # Only the idle row's badge is actionable; queued/summarized stay plain.
+    assert html.count("badge-action") == 1
     assert f'action="/episodes/{idle_id}/enqueue"' in html
 
 

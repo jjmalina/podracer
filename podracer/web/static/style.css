@@ -426,6 +426,36 @@ td small { color: var(--pr-muted); }
 .badge-summarized { --badge-dot: var(--pr-ok); }
 .badge-sub { --badge-dot: var(--pr-accent); color: var(--pr-accent); border-color: var(--pr-accent); }
 .badge-topic { text-transform: none; letter-spacing: 0.02em; }
+
+/* An actionable status badge: looks like its badge until hovered/focused,
+   then reads "process" in the accent (see status_badge in _macros.html).
+   button.badge.badge-action outranks the generic button rules. */
+.badge-form { display: inline; margin: 0; }
+button.badge.badge-action {
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.625rem;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  border-color: var(--pr-line-strong);
+  background: transparent;
+  cursor: pointer;
+}
+button.badge.badge-action:hover, button.badge.badge-action:focus-visible {
+  border-color: var(--pr-accent);
+  color: var(--pr-accent);
+  background: transparent;
+}
+button.badge.badge-action:hover::before, button.badge.badge-action:focus-visible::before {
+  background: var(--pr-accent);
+  border-color: var(--pr-accent);
+}
+/* Both labels share one grid cell, so swapping them never changes the width. */
+.badge-swap { display: inline-grid; }
+.badge-swap > span { grid-area: 1 / 1; }
+.badge-hover { visibility: hidden; }
+.badge-action:hover .badge-idle, .badge-action:focus-visible .badge-idle { visibility: hidden; }
+.badge-action:hover .badge-hover, .badge-action:focus-visible .badge-hover { visibility: visible; }
 .badge-topic::before { display: none; }
 a.badge-topic { text-decoration: none; }
 a.badge-topic:hover { border-color: var(--pr-accent); color: var(--pr-accent); }
@@ -979,5 +1009,5 @@ a.pager-link:hover { color: var(--pr-accent); border-color: var(--pr-accent); }
 
 /* Feed preview: ad-hoc summarize column */
 .browse-note { margin: 0.75rem 0 0; font-size: 0.8rem; color: var(--pr-muted); }
-.browse-action, .row-action { width: 1%; white-space: nowrap; text-align: right; }
+.browse-action { width: 1%; white-space: nowrap; text-align: right; }
 .browse-action .badge { text-decoration: none; }
