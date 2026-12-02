@@ -6,7 +6,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.routing import iter_route_contexts
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -18,6 +18,7 @@ from podracer.db import get_connection, init_db
 from podracer.feed import configure_timeouts
 from podracer.logging_config import configure_logging
 from podracer.sentry_config import configure_sentry
+from podracer.web.csrf import cross_site_reason
 from podracer.web.routes.api import API_PREFIX, SCHEMA_VERSION
 from podracer.web.routes.api import router as api_router
 from podracer.web.routes.episodes import router as episodes_router
@@ -96,6 +97,16 @@ def create_app(cfg: Config) -> FastAPI:
     app.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     app.state.templates.env.filters["linkify"] = linkify
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    @app.middleware("http")
+    async def reject_cross_site(request: Request, call_next):
+        # CSRF guard for every state-changing route; see web/csrf.py.
+        reason = cross_site_reason(request.method, request.headers)
+        if reason is not None:
+            logger.warning("cross_site_request_blocked", method=request.method,
+                           path=request.url.path, reason=reason)
+            return PlainTextResponse("Cross-site request blocked.", status_code=403)
+        return await call_next(request)
 
     app.include_router(feed_router)
     app.include_router(podcasts_router)
