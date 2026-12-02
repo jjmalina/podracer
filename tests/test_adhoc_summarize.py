@@ -1,8 +1,9 @@
 """Ad-hoc summarize: queue one episode of a show without subscribing.
 
-The contract: the show is recorded unsubscribed (so the worker never syncs or
-auto-queues it), only the chosen episode is stored (not the rest of the feed),
-and the pipeline is queued for it. A show you already follow stays subscribed.
+The contract: the show is recorded unsubscribed (the worker keeps syncing its
+episode list but never auto-queues from it), its recent episodes are listed
+like a sync would, and the pipeline is queued for the chosen episode only. A
+show you already follow stays subscribed.
 """
 from fastapi.testclient import TestClient
 
@@ -44,19 +45,20 @@ def _query(db_path: str, sql: str, *params):
         conn.close()
 
 
-def test_summarize_records_one_episode_unsubscribed_and_queues_it(tmp_path, monkeypatch):
+def test_summarize_queues_only_the_chosen_episode_unsubscribed(tmp_path, monkeypatch):
     _fake_feed(monkeypatch)
     db = str(tmp_path / "a.db")
     with _client(db) as client:
         resp = client.post("/search/summarize", data={"feed_url": FEED, "guid": "g3"},
                            follow_redirects=False)
         assert resp.status_code == 303
-        assert resp.headers["location"] == "/episodes/1?flash=enqueued"
+        g3_id = _query(db, "SELECT id FROM episodes WHERE guid = 'g3'")[0][0]
+        assert resp.headers["location"] == f"/episodes/{g3_id}?flash=enqueued"
 
         # Same click again doesn't double-queue.
         again = client.post("/search/summarize", data={"feed_url": FEED, "guid": "g3"},
                             follow_redirects=False)
-        assert again.headers["location"] == "/episodes/1?flash=already-queued"
+        assert again.headers["location"] == f"/episodes/{g3_id}?flash=already-queued"
 
         # It shows up in the feed's ad-hoc scope and under "Ad hoc" in the library.
         assert "Newest" in client.get("/?scope=adhoc&status=all").text
@@ -64,9 +66,10 @@ def test_summarize_records_one_episode_unsubscribed_and_queues_it(tmp_path, monk
         assert "Ad hoc" in client.get("/podcasts").text
 
     assert [tuple(r) for r in _query(db, "SELECT subscribed, subscribed_at FROM podcasts")] == [(0, None)]
-    assert [r["guid"] for r in _query(db, "SELECT guid FROM episodes")] == ["g3"]
-    kinds = {r["kind"] for r in _query(db, "SELECT kind FROM jobs WHERE status = 'queued'")}
-    assert kinds == {"transcribe", "summarize"}
+    assert {r["guid"] for r in _query(db, "SELECT guid FROM episodes")} == {"g1", "g2", "g3"}
+    queued = {(r["guid"], r["kind"]) for r in _query(
+        db, "SELECT e.guid AS guid, j.kind AS kind FROM jobs j JOIN episodes e ON e.id = j.episode_id")}
+    assert queued == {("g3", "transcribe"), ("g3", "summarize")}
 
     conn = get_connection(db)
     try:
@@ -113,11 +116,13 @@ def test_summarize_unknown_guid_404s(tmp_path, monkeypatch):
 
 def test_browse_marks_queued_and_summarized_episodes(tmp_path, monkeypatch):
     _fake_feed(monkeypatch)
-    with _client(str(tmp_path / "e.db")) as client:
+    db = str(tmp_path / "e.db")
+    with _client(db) as client:
         client.post("/search/summarize", data={"feed_url": FEED, "guid": "g3"}, follow_redirects=False)
         html = client.get("/search/browse", params={"feed_url": FEED}).text
+    g3_id = _query(db, "SELECT id FROM episodes WHERE guid = 'g3'")[0][0]
     # g3 is in flight -> a job badge, not a button; the other two keep the button.
-    assert 'class="badge badge-running" href="/episodes/1"' in html
+    assert f'class="badge badge-running" href="/episodes/{g3_id}"' in html
     assert html.count('name="guid"') == 2
 
 
@@ -136,7 +141,7 @@ def test_status_badge_separates_queued_from_never_requested(tmp_path, monkeypatc
         client.post("/search/summarize", data={"feed_url": FEED, "guid": "g3"}, follow_redirects=False)
         html = client.get(f"/podcasts/{pid}?status=all").text
         feed_html = client.get("/?scope=all&status=pending").text
-    assert html.count("not processed</span>") == 1
+    assert html.count("not processed</span>") == 2  # g1 (pre-existing) + g2 (listed)
     assert "transcribe…</span>" in html
     assert ">pending</span>" not in html
     assert "transcribe…</span>" in feed_html

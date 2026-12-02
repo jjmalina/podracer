@@ -15,7 +15,7 @@ from podracer.db import (
     claim_next_job,
     enqueue_episode_pipeline,
     find_new_episodes,
-    get_subscribed_podcasts,
+    get_all_podcasts,
     init_worker_watermark,
     mark_job_done,
     mark_job_failed,
@@ -117,7 +117,11 @@ class Worker:
             logger.exception("heartbeat_write_failed")
 
     def _sync_feeds(self) -> None:
-        podcasts = get_subscribed_podcasts(self.conn)
+        # Every show is synced, subscribed or ad hoc: syncing only *lists*
+        # episodes (so an ad-hoc show's page stays current and you can pick
+        # its next episode). Queueing is separate — _enqueue_new only ever
+        # picks episodes of subscribed shows.
+        podcasts = get_all_podcasts(self.conn)
         for podcast in podcasts:
             if self.shutdown.is_set():
                 return

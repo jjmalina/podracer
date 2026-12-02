@@ -3,7 +3,6 @@ import sqlite3
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from podracer import logger
 from podracer.db import (
     enqueue_episode_pipeline,
     get_active_kinds_for_podcast,
@@ -11,7 +10,6 @@ from podracer.db import (
     get_episodes,
     get_podcast,
     get_podcast_by_feed_url,
-    set_podcast_tags,
     subscribe,
     summary_exists,
     upsert_episode,
@@ -83,10 +81,11 @@ def summarize_from_search(
 ):
     """Ad-hoc: summarize one episode of a show without subscribing to it.
 
-    Records the show (left unsubscribed, so the worker never syncs or
-    auto-queues it) and just this one episode — not the rest of the feed — then
-    queues the pipeline. The episode lands in the feed's ad-hoc scope and the
-    show under "Ad hoc" on the Podcasts page.
+    Records the show (left unsubscribed, so the worker keeps its episode list
+    synced but never auto-queues anything from it), lists its recent episodes
+    the same way a sync would, and queues the pipeline for just the chosen one.
+    The episode lands in the feed's ad-hoc scope and the show under "Ad hoc"
+    on the Podcasts page.
     """
     validate_external_url(feed_url)
     cfg = request.app.state.cfg
@@ -99,12 +98,11 @@ def summarize_from_search(
     # stays subscribed, a new one starts unsubscribed.
     podcast_id = upsert_podcast(db, meta.title, meta.author, feed_url,
                                 meta.artwork_url, meta.description)
+    # Same bounded listing as a worker sync (episodes + tags + last_synced),
+    # plus the chosen episode, which may be older than the sync window.
+    apply_feed(db, podcast_id, meta, episodes[:SYNC_EPISODE_LIMIT])
     upsert_episode(db, podcast_id, feed_ep)
     db.commit()
-    try:
-        set_podcast_tags(db, podcast_id, meta.categories)
-    except Exception:
-        logger.exception("adhoc_tag_set_failed", extra={"podcast_id": podcast_id})
     podcast = get_podcast(db, podcast_id)
     if podcast:
         ensure_artwork_cached(db, podcast, cfg.media_dir)

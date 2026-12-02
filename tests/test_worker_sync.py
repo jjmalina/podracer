@@ -8,7 +8,7 @@ import pytest
 
 import podracer.process as process_mod
 from podracer.config import Config
-from podracer.db import get_podcast, subscribe, upsert_episode, upsert_podcast
+from podracer.db import find_new_episodes, get_podcast, subscribe, upsert_episode, upsert_podcast
 from podracer.models import FeedMetadata
 from podracer.process import SYNC_EPISODE_LIMIT
 from podracer.worker import Worker
@@ -143,3 +143,19 @@ def test_resync_with_no_categories_keeps_existing_tags(conn, feeds):
     Worker(conn, _cfg())._sync_feeds()
     assert get_podcast(conn, pid).topics == ["Technology"]
     assert _episode_count(conn, pid) == 2
+
+
+def test_adhoc_show_is_synced_but_never_auto_queued(conn, feeds):
+    """An unsubscribed (ad-hoc) show keeps its episode list current so you can
+    pick its next episode, but nothing from it is queued automatically."""
+    pid = upsert_podcast(conn, "adhoc", None, "https://x/adhoc", None, None)
+    feeds["https://x/adhoc"] = [feed_ep("new1"), feed_ep("new2")]
+
+    worker = Worker(conn, _cfg())
+    worker._sync_feeds()
+    worker._enqueue_new()
+
+    assert _episode_count(conn, pid) == 2
+    assert get_podcast(conn, pid).last_synced_at is not None
+    assert find_new_episodes(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
