@@ -19,6 +19,7 @@ from podracer.feed import configure_timeouts
 from podracer.logging_config import configure_logging
 from podracer.sentry_config import configure_sentry
 from podracer.web.csrf import cross_site_reason
+from podracer.web.hosts import normalize_allowed_hosts, untrusted_host
 from podracer.web.routes.api import API_PREFIX, SCHEMA_VERSION
 from podracer.web.routes.api import router as api_router
 from podracer.web.routes.episodes import router as episodes_router
@@ -106,6 +107,22 @@ def create_app(cfg: Config) -> FastAPI:
             logger.warning("cross_site_request_blocked", method=request.method,
                            path=request.url.path, reason=reason)
             return PlainTextResponse("Cross-site request blocked.", status_code=403)
+        return await call_next(request)
+
+    allowed_hosts = normalize_allowed_hosts(cfg.web_allowed_hosts)
+
+    # Registered after the CSRF guard, so it runs first: DNS-rebinding guard
+    # for every request; see web/hosts.py.
+    @app.middleware("http")
+    async def reject_unknown_host(request: Request, call_next):
+        name = untrusted_host(request.headers.get("host"), allowed_hosts)
+        if name is not None:
+            logger.warning("unknown_host_blocked", method=request.method,
+                           path=request.url.path, host=name)
+            return PlainTextResponse(
+                f"Unknown host {name!r}. Add it to [web] allowed_hosts in config.toml.",
+                status_code=400,
+            )
         return await call_next(request)
 
     app.include_router(feed_router)

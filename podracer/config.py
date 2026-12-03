@@ -81,6 +81,12 @@ class Config:
     # not sync_interval, so a short sync interval doesn't cause false staleness.
     health_heartbeat_max_age_seconds: int = 3600
 
+    # Web UI: hostnames (no port) the server answers to besides IP literals and
+    # dotless names like localhost, e.g. the public name behind a reverse
+    # proxy. Anything else gets a 400 (DNS-rebinding guard, see web/hosts.py).
+    # ["*"] turns the check off.
+    web_allowed_hosts: list[str] = field(default_factory=list)
+
     # Logging: "auto" (console on a TTY, JSON otherwise) | "console" | "json".
     # The PODRACER_LOG_FORMAT env var overrides this.
     log_format: str = "auto"
@@ -221,6 +227,12 @@ def load_config() -> Config:
         config.health_heartbeat_max_age_seconds = daemon.get(
             "health_heartbeat_max_age_seconds", config.health_heartbeat_max_age_seconds,
         )
+
+        web = data.get("web", {})
+        allowed_hosts = web.get("allowed_hosts", config.web_allowed_hosts)
+        if not isinstance(allowed_hosts, list) or not all(isinstance(h, str) and h.strip() for h in allowed_hosts):
+            raise ValueError('[web] allowed_hosts must be a list of hostnames, e.g. ["podracer.example.com"]')
+        config.web_allowed_hosts = allowed_hosts
 
         logging_cfg = data.get("logging", {})
         config.log_format = logging_cfg.get("format", config.log_format)

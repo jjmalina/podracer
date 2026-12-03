@@ -37,6 +37,12 @@ retry_backoff_seconds = 300      # currently unused (attempts retry back-to-back
 auto_retry_pipelines = 3
 auto_retry_cooldown_hours = 6
 
+[web]
+# Hostnames the web UI answers to besides IP addresses and dotless names like
+# localhost, e.g. the public name behind your reverse proxy. Other hosts get
+# a 400 (guards against DNS rebinding). ["*"] turns the check off.
+# allowed_hosts = ["podracer.example.com"]
+
 [logging]
 # "auto" = human-readable on a TTY, JSON otherwise; or force "console" / "json".
 # The PODRACER_LOG_FORMAT env var overrides this (the systemd units set json).
