@@ -9,15 +9,15 @@ dependencies = [
     "pydantic>=2.14.4",
     "httpx>=0.29.0",
     "feedparser>=6.0.14",
-    "fastapi>=0.167.0",
+    "fastapi>=0.168.3",
     "uvicorn[standard]>=0.56.0",
     "jinja2>=3.1",
     "tenacity>=9.2.1",
-    "deepgram-sdk>=7.23.0",
-    "python-multipart>=0.0.34",
+    "deepgram-sdk>=7.24.0",
+    "python-multipart>=0.0.36",
     "structlog>=24.1",
     "sentry-sdk>=2.75.0",
-    "anthropic>=2.20.0",
+    "anthropic>=2.22.0",
 ]
 
 [project.optional-dependencies]
@@ -31,7 +31,7 @@ whisper = [
 # Test runner + lint/typecheck tools. Install via `uv sync --extra dev`.
 dev = [
     "pytest>=9.2.0",
-    "ruff>=0.17.7",
+    "ruff>=0.17.8",
     "ty",
 ]
 
