@@ -400,6 +400,14 @@ def set_podcast_artwork_path(conn: sqlite3.Connection, podcast_id: int, path: st
     conn.commit()
 
 
+def set_podcast_artwork_url(conn: sqlite3.Connection, podcast_id: int, url: str) -> None:
+    conn.execute(
+        "UPDATE podcasts SET artwork_url = ? WHERE id = ? AND artwork_url IS NOT ?",
+        (url, podcast_id, url),
+    )
+    conn.commit()
+
+
 def set_podcast_tags(conn: sqlite3.Connection, podcast_id: int, names: list[str]) -> None:
     """Replace a podcast's topic tags with `names` (canonical category names).
 

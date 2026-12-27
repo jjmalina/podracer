@@ -21,6 +21,7 @@ from podracer.db import (
     needs_pipeline_params,
     save_summary,
     save_transcript,
+    set_podcast_artwork_url,
     set_podcast_tags,
     update_episode_download,
     update_podcast_synced,
@@ -55,6 +56,10 @@ def apply_feed(
         conn.rollback()
         raise
     set_podcast_tags(conn, podcast_id, meta.categories)
+    # Keep the cover's source current, so a missing cover can still be fetched
+    # after a show changes host. A good cached copy is not re-downloaded.
+    if meta.artwork_url:
+        set_podcast_artwork_url(conn, podcast_id, meta.artwork_url)
     return len(episodes)
 
 

@@ -15,6 +15,26 @@ from podracer.models import Podcast
 ARTWORK_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 
 
+def _is_image(head: bytes) -> bool:
+    """Whether the leading bytes are one of the image types we store."""
+    return (
+        head.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a"))
+        or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
+    )
+
+
+def cached_artwork_file(media_dir: str, artwork_path: str | None) -> Path | None:
+    """The cached cover on disk, or None if it's missing or not an image."""
+    if not artwork_path:
+        return None
+    path = Path(media_dir) / artwork_path
+    try:
+        with open(path, "rb") as f:
+            return path if _is_image(f.read(16)) else None
+    except OSError:
+        return None
+
+
 def slugify(text: str) -> str:
     text = text.lower().strip()
     text = re.sub(r"[^\w\s-]", "", text)
@@ -74,7 +94,8 @@ def download_artwork(artwork_url: str, media_dir: str, podcast_title: str) -> st
     """Download a podcast cover into media_dir; return its media-relative path.
 
     Stored next to the podcast's audio as `{slug}/cover.{ext}`, fetched with the
-    app User-Agent (some hosts 403 the default one — see USER_AGENT)."""
+    app User-Agent (some hosts 403 the default one — see USER_AGENT). Raises if
+    the response isn't an image: bot checks answer 200 with an HTML page."""
     ext = Path(urlparse(artwork_url).path).suffix.lower()
     if ext not in ARTWORK_EXTS:
         ext = ".jpg"
@@ -87,6 +108,9 @@ def download_artwork(artwork_url: str, media_dir: str, podcast_title: str) -> st
         headers={"User-Agent": USER_AGENT},
     )
     resp.raise_for_status()
+    if not _is_image(resp.content[:16]):
+        raise ValueError(
+            f"artwork is not an image (content-type {resp.headers.get('content-type')}): {artwork_url}")
     full_path.write_bytes(resp.content)
     return relative_path
 
@@ -130,7 +154,7 @@ def ensure_artwork_cached(conn: sqlite3.Connection, podcast: Podcast, media_dir:
     sync — the caller just falls back to the generated placeholder tile."""
     if not podcast.artwork_url:
         return False
-    if podcast.artwork_path and (Path(media_dir) / podcast.artwork_path).exists():
+    if cached_artwork_file(media_dir, podcast.artwork_path):
         return True
     try:
         relative_path = download_artwork(podcast.artwork_url, media_dir, podcast.title)
