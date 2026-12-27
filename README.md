@@ -177,12 +177,19 @@ the episode page, or pull more of the back catalogue with an explicit CLI
 command, not a button: on 2026-09-17 an unbounded sync auto-queued 274
 episodes and ~13k minutes of paid transcription).
 
+When a show changes host and its old feed stops working, use `podracer
+move-feed <id> <new_feed_url>` rather than subscribing again. The new feed
+usually gives every episode a new GUID, so a fresh subscription (or a bare URL
+change) would list and transcribe recent episodes a second time. `move-feed`
+matches stored episodes by title and keeps their transcripts and summaries.
+
 ## CLI reference
 
 ```
 podracer search <query>            # find podcasts
 podracer subscribe <feed_url>      # add a subscription
 podracer unsubscribe <podcast_id>
+podracer move-feed <podcast_id> <feed_url>  # show changed host; try --dry-run first
 podracer list                      # show subscriptions
 podracer episodes <podcast_id>     # list episodes
 podracer sync [podcast_id]         # pull new episodes from feed(s)
