@@ -73,6 +73,7 @@ from podracer.db.podcasts import (
     move_podcast_feed,
     record_sync_failure,
     set_podcast_artwork_path,
+    set_podcast_artwork_url,
     set_podcast_tags,
     subscribe,
     unsubscribe,
@@ -98,7 +99,7 @@ __all__ = [
     # podcasts
     "upsert_podcast", "move_podcast_feed", "subscribe", "unsubscribe", "get_podcast",
     "get_subscribed_podcasts", "get_all_podcasts", "update_podcast_synced",
-    "set_podcast_artwork_path", "set_podcast_tags", "get_all_tags",
+    "set_podcast_artwork_path", "set_podcast_artwork_url", "set_podcast_tags", "get_all_tags",
     "get_podcasts", "count_podcasts", "get_podcast_by_feed_url",
     "get_podcasts_to_sync", "record_sync_failure", "is_sync_paused",
     "delete_podcast", "has_running_job", "PodcastBusy",

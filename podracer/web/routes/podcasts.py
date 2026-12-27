@@ -1,5 +1,4 @@
 import sqlite3
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
@@ -20,7 +19,7 @@ from podracer.db import (
     subscribe,
     unsubscribe,
 )
-from podracer.download import delete_media_files, ensure_artwork_cached
+from podracer.download import cached_artwork_file, delete_media_files, ensure_artwork_cached
 from podracer.feed import fetch_feed_metadata
 from podracer.process import SYNC_EPISODE_LIMIT, sync_podcast
 from podracer.web.deps import get_db
@@ -59,9 +58,9 @@ def podcast_list(request: Request, view: str = "grid", db: sqlite3.Connection = 
 @router.get("/podcasts/{podcast_id}/artwork")
 def podcast_artwork(request: Request, podcast_id: int, db: sqlite3.Connection = Depends(get_db)):
     podcast = get_podcast(db, podcast_id)
-    if podcast and podcast.artwork_path:
-        path = Path(request.app.state.cfg.media_dir) / podcast.artwork_path
-        if path.exists():
+    if podcast:
+        path = cached_artwork_file(request.app.state.cfg.media_dir, podcast.artwork_path)
+        if path:
             return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
     # No cached cover: a deterministic colored placeholder tile (distinct per
     # podcast). no-cache so the browser swaps in the real cover once it's cached.

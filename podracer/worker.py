@@ -15,6 +15,7 @@ from podracer.db import (
     claim_next_job,
     enqueue_episode_pipeline,
     find_new_episodes,
+    get_podcast,
     get_podcasts_to_sync,
     init_worker_watermark,
     mark_job_done,
@@ -135,7 +136,9 @@ class Worker:
                                      limit=SYNC_EPISODE_LIMIT)
                 # Backstop the subscribe-time copy: heal any podcast whose cover
                 # wasn't cached yet (host was down, subscribed before this landed).
-                ensure_artwork_cached(self.conn, podcast, self.cfg.media_dir)
+                # Re-read: the sync may have just updated artwork_url.
+                ensure_artwork_cached(
+                    self.conn, get_podcast(self.conn, podcast.id) or podcast, self.cfg.media_dir)
                 logger.info("feed_synced", podcast=podcast.title, episodes=count)
             except Exception as e:
                 # Drop any partial batch — without this, pending upserts would
