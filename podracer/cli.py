@@ -17,6 +17,7 @@ from podracer.db import (
     get_failed_jobs,
     get_job_counts,
     get_podcast,
+    get_podcast_by_feed_url,
     get_running_jobs,
     get_subscribed_podcasts,
     get_summary,
@@ -33,6 +34,7 @@ from podracer.db import (
 )
 from podracer.download import download_episode, ensure_artwork_cached
 from podracer.feed import configure_timeouts, fetch_feed, fetch_feed_metadata
+from podracer.feed_move import apply_feed_move, plan_feed_move
 from podracer.logging_config import configure_logging
 from podracer.models import PodcastSummary
 from podracer.process import (
@@ -135,6 +137,60 @@ def cmd_unsubscribe(args):
         sys.exit(1)
     unsubscribe(conn, args.podcast_id)
     print(f"Unsubscribed from: {podcast.title}")
+
+
+def cmd_move_feed(args):
+    conn = _db()
+    podcast = get_podcast(conn, args.podcast_id)
+    if not podcast:
+        logger.error("Podcast %s not found.", args.podcast_id)
+        sys.exit(1)
+    other = get_podcast_by_feed_url(conn, args.feed_url)
+    if other and other.id != podcast.id:
+        logger.error("That feed already belongs to podcast %s (%s).", other.id, other.title)
+        sys.exit(1)
+
+    # The whole feed, not SYNC_EPISODE_LIMIT: every stored episode needs its match.
+    meta, feed_episodes = fetch_feed(args.feed_url)
+    if not feed_episodes:
+        logger.error("No episodes found at %s; is it an RSS feed?", args.feed_url)
+        sys.exit(1)
+
+    plan = plan_feed_move(get_episodes(conn, podcast.id), feed_episodes)
+    blocked = bool(plan.unmatched_processed) and not args.force
+    moved = not (args.dry_run or blocked)
+    if moved:
+        apply_feed_move(conn, podcast.id, args.feed_url, plan)
+
+    if args.json:
+        print(json.dumps({
+            "id": podcast.id, "title": podcast.title, "feed_title": meta.title,
+            "old_feed_url": podcast.feed_url, "new_feed_url": args.feed_url,
+            "moved": moved, "blocked": blocked,
+            "rekeyed": len(plan.rekeyed), "unchanged": len(plan.unchanged),
+            "unmatched": [{"id": e.id, "title": e.title, "status": e.status} for e in plan.unmatched],
+            "new": len(plan.new),
+        }))
+    else:
+        print(f"{podcast.title} -> {meta.title}")
+        print(f"  {podcast.feed_url}\n  -> {args.feed_url}")
+        print(f"  {len(plan.rekeyed)} stored episodes matched by title (GUID will be updated)")
+        print(f"  {len(plan.unchanged)} stored episodes already have the same GUID")
+        print(f"  {len(plan.unmatched)} stored episodes not found in the new feed")
+        for e in plan.unmatched:
+            print(f"    [{e.id}] {e.title} ({e.status})")
+        print(f"  {len(plan.new)} episodes only in the new feed")
+        if moved:
+            print(f"Moved. The next sync uses the new feed (or run: podracer sync {podcast.id})")
+        elif args.dry_run:
+            print("Dry run: nothing changed.")
+    if blocked:
+        logger.error(
+            "%d already-processed episode(s) have no match; if the new feed carries them under "
+            "another title they could be processed again. Use --force to move anyway.",
+            len(plan.unmatched_processed))
+        if not args.dry_run:
+            sys.exit(1)
 
 
 def cmd_list(args):
@@ -555,6 +611,15 @@ def main():
     p_unsubscribe = subparsers.add_parser("unsubscribe", help="Unsubscribe from a podcast")
     p_unsubscribe.add_argument("podcast_id", type=int, help="Podcast ID")
     p_unsubscribe.set_defaults(func=cmd_unsubscribe)
+
+    p_move_feed = subparsers.add_parser(
+        "move-feed", help="Point a podcast at a new feed URL, keeping its episodes")
+    p_move_feed.add_argument("podcast_id", type=int, help="Podcast ID")
+    p_move_feed.add_argument("feed_url", help="New RSS feed URL")
+    p_move_feed.add_argument("--dry-run", action="store_true", help="Show the matches without changing anything")
+    p_move_feed.add_argument("--force", action="store_true",
+                             help="Move even if processed episodes have no match in the new feed")
+    p_move_feed.set_defaults(func=cmd_move_feed)
 
     p_list = subparsers.add_parser("list", help="List subscribed podcasts")
     p_list.set_defaults(func=cmd_list)

@@ -96,6 +96,42 @@ def upsert_podcast(
     return row["id"]
 
 
+def move_podcast_feed(
+    conn: sqlite3.Connection,
+    podcast_id: int,
+    feed_url: str,
+    guid_changes: list[tuple[int, str, str]],
+) -> None:
+    """Change a show's feed URL and re-key its episodes, all or nothing.
+
+    ``guid_changes`` is (episode id, old guid, new guid); see feed_move.py for
+    how they're worked out. The old guid is checked, so a plan that went stale
+    (the worker synced in between) raises instead of half-applying. Clears any
+    failure run, so a paused ad-hoc show is retried on the next sync."""
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for episode_id, old_guid, new_guid in guid_changes:
+            changed = conn.execute(
+                "UPDATE episodes SET guid = ? WHERE id = ? AND podcast_id = ? AND guid = ?",
+                (new_guid, episode_id, podcast_id, old_guid),
+            ).rowcount
+            if changed != 1:
+                raise RuntimeError(f"episode {episode_id} changed since the move was planned")
+        changed = conn.execute(
+            "UPDATE podcasts SET feed_url = ?, sync_failing_since = NULL, "
+            "last_sync_failed_at = NULL, last_sync_error = NULL WHERE id = ?",
+            (feed_url, podcast_id),
+        ).rowcount
+        if changed != 1:
+            raise RuntimeError(f"podcast {podcast_id} not found")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def subscribe(conn: sqlite3.Connection, podcast_id: int) -> None:
     # subscribed_at is the per-podcast watermark — only episodes *published*
     # after this get auto-enqueued by the worker (find_new_episodes). Rows that
