@@ -739,6 +739,29 @@
             }
           },
           {
+            "description": "The home feed's scopes, replacing `subscribed` when given: subscribed shows' episodes, ad hoc episodes (deliberately processed episodes of unsubscribed shows, not their back catalogue), or both (`all`).",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "all",
+                    "subscribed",
+                    "adhoc"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The home feed's scopes, replacing `subscribed` when given: subscribed shows' episodes, ad hoc episodes (deliberately processed episodes of unsubscribed shows, not their back catalogue), or both (`all`).",
+              "title": "Scope"
+            }
+          },
+          {
             "in": "query",
             "name": "include",
             "required": false,
