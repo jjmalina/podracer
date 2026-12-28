@@ -188,9 +188,20 @@ def count_recent_episodes(
 # static _FEED_WHERE string above.
 
 
+# When an episode last changed in a way an API client cares about: first seen, transcript
+# or summary (re)written, or its show subscribed (which brings the backlog into scope).
+# SQLite datetime('now') strings ('YYYY-MM-DD HH:MM:SS', UTC) compare correctly as text;
+# COALESCE because scalar MAX() is NULL if any argument is.
+API_UPDATED_AT = (
+    "MAX(e.created_at, COALESCE(s.created_at, e.created_at), "
+    "COALESCE(t.created_at, e.created_at), COALESCE(p.subscribed_at, e.created_at))"
+)
+
+
 def _api_where(
     *, subscribed_only: bool, status: str | None,
     tags: list[str] | None, podcast_id: int | None,
+    updated_since: str | None = None,
 ) -> tuple[str, list]:
     """Build the shared WHERE clause + params for the API list and count.
 
@@ -212,6 +223,9 @@ def _api_where(
     if tag_clause:
         clauses.append(tag_clause)
         params.extend(tag_params)
+    if updated_since is not None:
+        clauses.append(f"{API_UPDATED_AT} >= ?")
+        params.append(updated_since)
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     return where, params
 
@@ -230,6 +244,7 @@ def list_episodes(
     status: str | None = None,
     subscribed_only: bool = True,
     include_summary: bool = False,
+    updated_since: str | None = None,
 ) -> list[EpisodeListItem]:
     """Episodes for the JSON API, newest first, with existence flags.
 
@@ -238,9 +253,19 @@ def list_episodes(
     has_transcript come from LEFT JOINs in the same query (no N+1). When
     include_summary is set, the raw PodcastSummary JSON rides along in
     summary_data for the route to parse.
+
+    updated_since (a 'YYYY-MM-DD HH:MM:SS' UTC string) keeps only episodes whose
+    API_UPDATED_AT is at or after it, and switches the order to oldest change
+    first. A syncing client can then page forward and keep the last row's
+    updated_at as its cursor; >= means re-reading a boundary row, never missing one.
     """
     where, params = _api_where(
         subscribed_only=subscribed_only, status=status, tags=tags, podcast_id=podcast_id,
+        updated_since=updated_since,
+    )
+    order = (
+        "updated_at ASC, e.id ASC" if updated_since is not None
+        else "COALESCE(e.published_at, e.created_at) DESC, e.id DESC"
     )
     summary_col = "s.data AS summary_data" if include_summary else "NULL AS summary_data"
     sql = f"""
@@ -248,6 +273,7 @@ def list_episodes(
             e.id AS id,
             e.podcast_id AS podcast_id,
             e.title AS title,
+            e.audio_url AS audio_url,
             e.published_at AS published_at,
             e.created_at AS created_at,
             e.status AS status,
@@ -256,13 +282,14 @@ def list_episodes(
             {ACTIVE_KIND_SUBSELECT} AS active_kind,
             (s.episode_id IS NOT NULL) AS has_summary,
             (t.episode_id IS NOT NULL) AS has_transcript,
+            {API_UPDATED_AT} AS updated_at,
             {summary_col}
         FROM episodes e
         JOIN podcasts p ON p.id = e.podcast_id
         LEFT JOIN summaries s ON s.episode_id = e.id
         LEFT JOIN transcripts t ON t.episode_id = e.id
         {where}
-        ORDER BY COALESCE(e.published_at, e.created_at) DESC, e.id DESC
+        ORDER BY {order}
         LIMIT ? OFFSET ?
     """
     rows = conn.execute(sql, [*params, int(limit), int(offset)]).fetchall()
@@ -276,13 +303,17 @@ def count_episodes(
     tags: list[str] | None = None,
     status: str | None = None,
     subscribed_only: bool = True,
+    updated_since: str | None = None,
 ) -> int:
-    """Total rows list_episodes would return — for pagination. Same WHERE."""
+    """Total rows list_episodes would return — for pagination. Same WHERE and joins."""
     where, params = _api_where(
         subscribed_only=subscribed_only, status=status, tags=tags, podcast_id=podcast_id,
+        updated_since=updated_since,
     )
     row = conn.execute(
-        f"SELECT COUNT(*) AS cnt FROM episodes e JOIN podcasts p ON p.id = e.podcast_id{where}",
+        "SELECT COUNT(*) AS cnt FROM episodes e JOIN podcasts p ON p.id = e.podcast_id "
+        "LEFT JOIN summaries s ON s.episode_id = e.id "
+        f"LEFT JOIN transcripts t ON t.episode_id = e.id{where}",
         params,
     ).fetchone()
     return row["cnt"]

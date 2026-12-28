@@ -77,8 +77,10 @@ class EpisodeListItem(BaseModel):
     podcast_id: int
     podcast_title: str
     title: str
+    audio_url: str
     published_at: str | None = None
     created_at: str | None = None
+    updated_at: str | None = None  # db.episodes.API_UPDATED_AT, SQLite UTC text
     status: str = "pending"
     duration_seconds: int | None = None
     active_kind: str | None = None  # kind of the in-flight job, if any
