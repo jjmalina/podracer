@@ -9,6 +9,7 @@ Responses route through purpose-built models so the JSON shape is the contract,
 not whatever a SQLite row happens to look like.
 """
 import sqlite3
+from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as pkg_version
 from typing import Literal
@@ -72,12 +73,18 @@ class ApiSummary(BaseModel):
 
 
 class ApiEpisode(BaseModel):
-    """A row in a list response. summary is present only with ?include=summary."""
+    """A row in a list response. summary is present only with ?include=summary.
+
+    updated_at (ISO 8601, UTC) is when the episode last changed for a client:
+    first seen, transcript or summary written, or its show subscribed. It is the
+    sync cursor for GET /episodes?updated_since=."""
     id: int
     podcast_id: int
     podcast_title: str
     title: str
+    audio_url: str
     published_at: str | None = None
+    updated_at: str | None = None
     status: str
     duration_seconds: int | None = None
     has_summary: bool
@@ -181,6 +188,22 @@ def _parse_summary(data: str) -> ApiSummary:
     )
 
 
+def _to_sqlite_utc(dt: datetime) -> str:
+    """An API timestamp as the 'YYYY-MM-DD HH:MM:SS' UTC text SQLite's datetime('now')
+    stores, so it compares correctly against stored values. Naive means UTC."""
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(UTC).replace(tzinfo=None)
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _to_iso_utc(sqlite_ts: str | None) -> str | None:
+    """SQLite UTC text ('2026-12-28 10:15:00') as ISO 8601 with a Z."""
+    if not sqlite_ts:
+        return None
+    iso = sqlite_ts.replace(" ", "T", 1)
+    return iso if iso.endswith("Z") or "+" in iso[10:] else f"{iso}Z"
+
+
 def _to_api_episode(row: EpisodeListItem, include_summary: bool) -> ApiEpisode:
     summary = None
     if include_summary and row.summary_data:
@@ -193,7 +216,9 @@ def _to_api_episode(row: EpisodeListItem, include_summary: bool) -> ApiEpisode:
         podcast_id=row.podcast_id,
         podcast_title=row.podcast_title,
         title=row.title,
+        audio_url=row.audio_url,
         published_at=row.published_at,
+        updated_at=_to_iso_utc(row.updated_at),
         status=row.status,
         duration_seconds=row.duration_seconds,
         has_summary=row.has_summary,
@@ -265,15 +290,26 @@ def api_list_episodes(
     status: StatusFilter | None = None,
     subscribed: bool = True,
     include: str | None = None,           # "summary" to embed full summaries
+    updated_since: datetime | None = Query(
+        None,
+        description=(
+            "Only episodes whose updated_at is at or after this ISO 8601 time "
+            "(naive = UTC). Switches the order to oldest change first, so a client "
+            "can page forward and keep the last item's updated_at as its cursor."
+        ),
+    ),
     limit: int = DEFAULT_LIMIT,
     offset: int = 0,
 ) -> EpisodePage:
     include_summary = _wants_summary(include)
     limit, offset = _clamp(limit, offset, include_summary)
-    total = count_episodes(db, tags=tag, status=status, subscribed_only=subscribed)
+    since = _to_sqlite_utc(updated_since) if updated_since is not None else None
+    total = count_episodes(
+        db, tags=tag, status=status, subscribed_only=subscribed, updated_since=since,
+    )
     rows = list_episodes(
         db, tags=tag, status=status, subscribed_only=subscribed,
-        limit=limit, offset=offset, include_summary=include_summary,
+        limit=limit, offset=offset, include_summary=include_summary, updated_since=since,
     )
     return EpisodePage(
         items=[_to_api_episode(r, include_summary) for r in rows],
