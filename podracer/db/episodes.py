@@ -198,19 +198,32 @@ API_UPDATED_AT = (
 )
 
 
+# The API's ``scope`` filter: the home feed's scopes (see FEED_SCOPES), so a
+# client sees the same episodes the web feed does, ad hoc ones included.
+_API_SCOPE_CLAUSES = {
+    "subscribed": "p.subscribed = 1",
+    "adhoc": f"(p.subscribed = 0 AND {REQUESTED_EPISODE})",
+    "all": f"(p.subscribed = 1 OR {REQUESTED_EPISODE})",
+}
+
+
 def _api_where(
     *, subscribed_only: bool, status: str | None,
     tags: list[str] | None, podcast_id: int | None,
     updated_since: str | None = None,
+    scope: str | None = None,
 ) -> tuple[str, list]:
     """Build the shared WHERE clause + params for the API list and count.
 
+    ``scope`` (a FEED_SCOPES value), when given, replaces ``subscribed_only``.
     Status is an exact match (None/'all' = no filter); tags use the shared
     OR-semantics EXISTS predicate. Params are bound, never interpolated.
     """
     clauses: list[str] = []
     params: list = []
-    if subscribed_only:
+    if scope is not None:
+        clauses.append(_API_SCOPE_CLAUSES[scope])
+    elif subscribed_only:
         clauses.append("p.subscribed = 1")
     if podcast_id is not None:
         clauses.append("e.podcast_id = ?")
@@ -243,6 +256,7 @@ def list_episodes(
     tags: list[str] | None = None,
     status: str | None = None,
     subscribed_only: bool = True,
+    scope: str | None = None,
     include_summary: bool = False,
     updated_since: str | None = None,
 ) -> list[EpisodeListItem]:
@@ -261,6 +275,7 @@ def list_episodes(
     """
     where, params = _api_where(
         subscribed_only=subscribed_only, status=status, tags=tags, podcast_id=podcast_id,
+        scope=scope,
         updated_since=updated_since,
     )
     order = (
@@ -303,11 +318,13 @@ def count_episodes(
     tags: list[str] | None = None,
     status: str | None = None,
     subscribed_only: bool = True,
+    scope: str | None = None,
     updated_since: str | None = None,
 ) -> int:
     """Total rows list_episodes would return — for pagination. Same WHERE and joins."""
     where, params = _api_where(
         subscribed_only=subscribed_only, status=status, tags=tags, podcast_id=podcast_id,
+        scope=scope,
         updated_since=updated_since,
     )
     row = conn.execute(

@@ -289,6 +289,14 @@ def api_list_episodes(
     tag: list[str] | None = Query(None),  # repeatable: ?tag=Finance&tag=Macro (OR)
     status: StatusFilter | None = None,
     subscribed: bool = True,
+    scope: Literal["all", "subscribed", "adhoc"] | None = Query(
+        None,
+        description=(
+            "The home feed's scopes, replacing `subscribed` when given: subscribed "
+            "shows' episodes, ad hoc episodes (deliberately processed episodes of "
+            "unsubscribed shows, not their back catalogue), or both (`all`)."
+        ),
+    ),
     include: str | None = None,           # "summary" to embed full summaries
     updated_since: datetime | None = Query(
         None,
@@ -305,10 +313,10 @@ def api_list_episodes(
     limit, offset = _clamp(limit, offset, include_summary)
     since = _to_sqlite_utc(updated_since) if updated_since is not None else None
     total = count_episodes(
-        db, tags=tag, status=status, subscribed_only=subscribed, updated_since=since,
+        db, tags=tag, status=status, subscribed_only=subscribed, scope=scope, updated_since=since,
     )
     rows = list_episodes(
-        db, tags=tag, status=status, subscribed_only=subscribed,
+        db, tags=tag, status=status, subscribed_only=subscribed, scope=scope,
         limit=limit, offset=offset, include_summary=include_summary, updated_since=since,
     )
     return EpisodePage(
